@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { Sparkles } from 'lucide-react';
-import { EX_CATALOG, isDistanceExercise, formatDistance, formatTarget } from '../data/exerciseCatalog';
+import { EX_CATALOG, isDistanceExercise, isLoadedDistance, formatDistance, formatTarget } from '../data/exerciseCatalog';
 import { useConfirm } from './ui/ConfirmDialog';
 import { generateProgram } from '../utils/programGenerator';
 import { convertWeight } from '../utils/gameLogic';
@@ -56,7 +56,7 @@ function ExForm({ ex, onChange, onDone }) {
       borderTop: '1px solid rgba(0,229,255,0.18)',
     }}>
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-        {!ex.isBodyweight && (
+        {!ex.isBodyweight && !(isDistanceExercise(ex) && !isLoadedDistance(ex)) && (
           <div>
             <FieldLabel>WEIGHT (KG)</FieldLabel>
             <input type="number" min="0" step="0.5" value={ex.startKg ?? 0}
@@ -94,12 +94,14 @@ function ExForm({ ex, onChange, onDone }) {
             {REST_OPTIONS.map(o => <option key={o.sec} value={o.sec}>{o.label}</option>)}
           </select>
         </div>
+        {!isDistanceExercise(ex) && (
         <div>
           <FieldLabel>RPE</FieldLabel>
           <select value={ex.rpe ?? 8} onChange={e => onChange('rpe', Number(e.target.value))} style={selectSt}>
             {[5, 5.5, 6, 6.5, 7, 7.5, 8, 8.5, 9, 9.5, 10].map(r => <option key={r} value={r}>{r}</option>)}
           </select>
         </div>
+        )}
       </div>
       <div style={{ marginTop: 10 }}>
         <FieldLabel>NOTE (OPTIONAL)</FieldLabel>
@@ -172,8 +174,19 @@ export default function ProgramEditorTab({ state, updateSetting }) {
     setDrafts(prev => ({ ...prev, [activeDay]: { ...(prev[activeDay] || {}), [field]: value } }));
   }
 
+  // Functional update over the latest drafts: ExForm fires several onChange
+  // calls from one input (reps + repMin + repMax, restSec + rest). Building
+  // from the render-time `exList` closure would let only the last call win.
   function patchExercise(idx, field, value) {
-    patchDay('exercises', exList.map((ex, i) => i === idx ? { ...ex, [field]: value } : ex));
+    setDirty(true);
+    setDrafts(prev => {
+      const cur = prev[activeDay] || {};
+      const list = cur.exercises || [];
+      return {
+        ...prev,
+        [activeDay]: { ...cur, exercises: list.map((ex, i) => i === idx ? { ...ex, [field]: value } : ex) },
+      };
+    });
   }
 
   function deleteExercise(idx) {
@@ -401,10 +414,10 @@ export default function ProgramEditorTab({ state, updateSetting }) {
                   {ex.name}
                 </div>
                 <div style={{ fontSize: 11, color: 'var(--text3)', marginTop: 2 }}>
-                  {ex.isBodyweight ? 'BW' : `${ex.startKg}kg`}
+                  {ex.isBodyweight ? 'BW' : (isDistanceExercise(ex) && !isLoadedDistance(ex)) ? 'No load' : `${ex.startKg}kg`}
                   {' · '}{ex.sets}×{repLabel(ex)}
                   {' · '}{fmtRest(ex.restSec)}
-                  {' · '}RPE {ex.rpe}
+                  {!isDistanceExercise(ex) && <>{' · '}RPE {ex.rpe}</>}
                 </div>
                 {ex.note ? <div style={{ fontSize: 10, color: 'var(--purple)', marginTop: 2, opacity: 0.8 }}>{ex.note}</div> : null}
               </div>

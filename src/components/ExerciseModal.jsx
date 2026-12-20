@@ -4,7 +4,7 @@ import { X, Lightbulb, Check, History, Trophy, Calculator, TrendingUp } from 'lu
 import { FORM_TIPS } from '../data/gameData';
 import { getSetsForWeek, getWeightForExercise, convertWeight, kgFromDisplay, isDeloadWeek, DEFAULT_SETS } from '../utils/gameLogic';
 import { getLastPerformance, best1RM, platesPerSide } from '../utils/exerciseHistory';
-import { EX_CATALOG_MAP, isDistanceExercise, formatDistance, formatDuration, parseDuration } from '../data/exerciseCatalog';
+import { EX_CATALOG_MAP, isDistanceExercise, isLoadedDistance, formatDistance, formatDuration, parseDuration } from '../data/exerciseCatalog';
 import { haptic } from '../utils/haptics';
 import RestTimer from './RestTimer';
 
@@ -15,6 +15,14 @@ function makeDefaultSets(ex, count, weightKg) {
     idx: i, weightKg, reps: '', rpe: 8, time: '', meters: '', timeText: '', done: false,
     isExtra: i >= prescribed
   }));
+}
+
+/** Writes a stopwatch reading into one set: seconds for planks, m:ss for distance. */
+function stampTime(list, setIdx, secs, isPlank) {
+  return list.map((s, i) => {
+    if (i !== setIdx) return s;
+    return isPlank ? { ...s, time: Math.round(secs) } : { ...s, timeText: formatDuration(secs) };
+  });
 }
 
 /**
@@ -205,6 +213,18 @@ export default function ExerciseModal({ state, exId, exercises, week, unit, lift
   const [showConfirm, setShowConfirm] = useState(false);
   const [showPlates, setShowPlates] = useState(false);
 
+  // One stopwatch for the whole sheet, owned here rather than inside the set
+  // grid, so its time can be written into the set on every exit: stopping it,
+  // starting another set's watch, ticking the set, COMPLETE, or closing.
+  // It used to live in DistanceSets/PlankSets and only saved on its own ■.
+  const [watch, setWatchState] = useState(null); // { setIdx, start }
+  const watchRef = useRef(null);
+  const [watchNow, setWatchNow] = useState(() => Date.now());
+  const setsRef = useRef(sets);
+  setsRef.current = sets;
+  const latestRef = useRef({ exId, onSetsChange });
+  latestRef.current = { exId, onSetsChange };
+
   const last = getLastPerformance(state, exId);
   const pr = state?.personalRecords?.[exId];
   // Sets carry display-unit weights while the modal is open, so convert back to
@@ -239,6 +259,20 @@ export default function ExerciseModal({ state, exId, exercises, week, unit, lift
     onSetsChange?.(exId, sets);
   }, [sets]); // eslint-disable-line
 
+  useEffect(() => {
+    if (!watch) return undefined;
+    const id = setInterval(() => setWatchNow(Date.now()), 250);
+    return () => clearInterval(id);
+  }, [watch]);
+
+  // Closing the sheet with the watch still running keeps the time.
+  useEffect(() => () => {
+    const w = watchRef.current;
+    if (!w) return;
+    const { exId: id, onSetsChange: report } = latestRef.current;
+    report?.(id, stampTime(setsRef.current, w.setIdx, (Date.now() - w.start) / 1000, !!ex?.isPlank));
+  }, []); // eslint-disable-line
+
   if (!ex) return null;
 
   function addExtraSet() {
@@ -252,7 +286,31 @@ export default function ExerciseModal({ state, exId, exercises, week, unit, lift
     setSets(prev => prev.map((s, idx) => idx === i ? { ...s, [field]: value } : s));
   }
 
+  function setWatch(w) {
+    watchRef.current = w;
+    setWatchState(w);
+    if (w) setWatchNow(w.start);
+  }
+
+  // Stops the running watch and writes its time into that set.
+  function stopWatch() {
+    const w = watchRef.current;
+    if (!w) return;
+    const secs = (Date.now() - w.start) / 1000;
+    setWatch(null);
+    setSets(prev => stampTime(prev, w.setIdx, secs, !!ex.isPlank));
+  }
+
+  function toggleWatch(i) {
+    const was = watchRef.current;
+    stopWatch();
+    if (was?.setIdx !== i) setWatch({ setIdx: i, start: Date.now() });
+  }
+
+  const watchElapsed = watch ? Math.max(0, (watchNow - watch.start) / 1000) : 0;
+
   function toggleSetDone(i) {
+    if (watchRef.current?.setIdx === i) stopWatch();
     setSets(prev => {
       haptic(prev[i].done ? 'light' : 'tap');
       const next = prev.map((s, idx) => idx === i ? { ...s, done: !s.done } : s);
@@ -274,18 +332,24 @@ export default function ExerciseModal({ state, exId, exercises, week, unit, lift
     haptic('success');
     // Convert display weights to kg
     const dist = isDistanceExercise(ex);
-    const processedSets = sets.map(s => {
+    const w = watchRef.current;
+    const finalSets = w ? stampTime(sets, w.setIdx, (Date.now() - w.start) / 1000, !!ex.isPlank) : sets;
+    if (w) setWatch(null);
+    const processedSets = finalSets.map(s => {
       const weightKg = Math.max(0, Math.min(1000, unit === 'lbs' ? kgFromDisplay(parseFloat(s.weightKg) || 0, unit) : (parseFloat(s.weightKg) || 0)));
       if (dist) {
         // Distance sets: metres + time. A ticked set left blank counts as the
         // target distance, the way a ticked weight set keeps its weight.
         const typed = parseFloat(s.meters);
-        const meters = Number.isFinite(typed) && typed > 0 ? typed : (s.done ? Number(ex.reps) || 0 : 0);
+        const hasTyped = Number.isFinite(typed) && typed > 0;
+        const meters = hasTyped ? typed : (s.done ? Number(ex.reps) || 0 : 0);
         return {
           // No RPE column for distance sets: the default 8 would otherwise read
           // as "easy, add weight" on a run.
-          ...s, weightKg: ex.isBodyweight ? 0 : weightKg, reps: 0, rpe: 0,
+          ...s, weightKg: isLoadedDistance(ex) ? weightKg : 0, reps: 0, rpe: 0,
           meters: Math.min(100000, Math.max(0, meters)),
+          // Blank but ticked: logged at target, excluded from 2-for-2 progression.
+          metersAssumed: !hasTyped && !!s.done,
           time: parseDuration(s.timeText) ?? 0,
         };
       }
@@ -441,10 +505,12 @@ export default function ExerciseModal({ state, exId, exercises, week, unit, lift
                 {/* Sets */}
                 <div style={{ background: 'rgba(14,20,40,0.85)', padding: 12, marginBottom: 12, border: '1px solid rgba(0,229,255,0.14)' }}>
                   {ex.isPlank ? (
-                    <PlankSets sets={sets} onToggle={toggleSetDone} onUpdate={updateSet} />
+                    <PlankSets sets={sets} onToggle={toggleSetDone} onUpdate={updateSet}
+                      watch={watch} elapsed={watchElapsed} onWatch={toggleWatch} />
                   ) : isDistanceExercise(ex) ? (
                     <DistanceSets sets={sets} unit={unit} displayWt={displayWt} ex={ex}
-                      onToggle={toggleSetDone} onUpdate={updateSet} />
+                      onToggle={toggleSetDone} onUpdate={updateSet}
+                      watch={watch} elapsed={watchElapsed} onWatch={toggleWatch} />
                   ) : (
                     <WeightSets sets={sets} unit={unit} displayWt={displayWt} ex={ex}
                       onToggle={toggleSetDone} onUpdate={updateSet} />
@@ -592,26 +658,10 @@ function WeightSets({ sets, unit, displayWt, ex, onToggle, onUpdate }) {
  * the exercise carries one (sled, farmers carry, sandbag). A stopwatch fills
  * the time. Time is typed as m:ss.
  */
-function DistanceSets({ sets, unit, displayWt, ex, onToggle, onUpdate }) {
-  const loaded = !ex.isBodyweight;
-  const [running, setRunning] = React.useState(null); // { setIdx, elapsed }
-  const intervalRef = React.useRef(null);
-  const startRef = React.useRef(null);
-
-  function toggleWatch(i) {
-    clearInterval(intervalRef.current);
-    if (running?.setIdx === i) {
-      onUpdate(i, 'timeText', formatDuration((Date.now() - startRef.current) / 1000));
-      setRunning(null);
-      return;
-    }
-    startRef.current = Date.now();
-    setRunning({ setIdx: i, elapsed: 0 });
-    intervalRef.current = setInterval(() => {
-      setRunning(prev => prev ? { ...prev, elapsed: (Date.now() - startRef.current) / 1000 } : null);
-    }, 250);
-  }
-  React.useEffect(() => () => clearInterval(intervalRef.current), []);
+function DistanceSets({ sets, unit, displayWt, ex, onToggle, onUpdate, watch, elapsed, onWatch }) {
+  const loaded = isLoadedDistance(ex);
+  const running = watch ? { setIdx: watch.setIdx, elapsed } : null;
+  const toggleWatch = onWatch;
 
   const cols = loaded ? '20px 1.2fr 1.2fr 1.5fr 44px 40px' : '20px 1.4fr 1.6fr 44px 40px';
   const heads = loaded ? ['#', unit.toUpperCase(), 'M', 'TIME', '', ''] : ['#', 'M', 'TIME', '', ''];
@@ -673,30 +723,9 @@ function DistanceSets({ sets, unit, displayWt, ex, onToggle, onUpdate }) {
   );
 }
 
-function PlankSets({ sets, onToggle, onUpdate }) {
-  const [activeTimer, setActiveTimer] = React.useState(null); // { setIdx, elapsed, interval }
-  const intervalRef = React.useRef(null);
-  const startTimeRef = React.useRef(null);
-
-  function startTimer(i) {
-    if (activeTimer?.setIdx === i) {
-      // Stop timer, fill in elapsed seconds
-      clearInterval(intervalRef.current);
-      const elapsed = Math.round((Date.now() - startTimeRef.current) / 1000);
-      onUpdate(i, 'time', elapsed);
-      setActiveTimer(null);
-      return;
-    }
-    clearInterval(intervalRef.current);
-    startTimeRef.current = Date.now();
-    setActiveTimer({ setIdx: i, elapsed: 0 });
-    intervalRef.current = setInterval(() => {
-      const elapsed = Math.round((Date.now() - startTimeRef.current) / 1000);
-      setActiveTimer(prev => prev ? { ...prev, elapsed } : null);
-    }, 100);
-  }
-
-  React.useEffect(() => () => clearInterval(intervalRef.current), []);
+function PlankSets({ sets, onToggle, onUpdate, watch, elapsed, onWatch }) {
+  const activeTimer = watch ? { setIdx: watch.setIdx, elapsed: Math.round(elapsed) } : null;
+  const startTimer = onWatch;
 
   return (
     <>

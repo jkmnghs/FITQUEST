@@ -1,7 +1,7 @@
 import { EXERCISES, ACHIEVEMENTS } from '../data/gameData';
 import { getPhase, convertWeight } from './gameLogic';
 import { sortedTrainingDays, templateForDay, exercisesForDay } from './session';
-import { formatTarget, formatDistance, isDistanceExercise } from '../data/exerciseCatalog';
+import { formatTarget, formatDistance, isDistanceExercise, isLoadedDistance, formatDistanceSets } from '../data/exerciseCatalog';
 
 function getExercises(state) {
   return state.activeExercises?.length ? state.activeExercises : EXERCISES;
@@ -60,6 +60,12 @@ export function formatForCoach(state) {
       lines.push(`  Plank: target ${ex.sets}×45-60 sec`);
       continue;
     }
+    const dist = isDistanceExercise(ex);
+    if (dist && !isLoadedDistance(ex)) {
+      // Runs and ergs: no load to add and no RPE logged.
+      lines.push(`  ${ex.name}: ${ex.sets} × ${formatTarget(ex)}  (distance + time, no load)`);
+      continue;
+    }
     const wt = convertWeight(state.liftWeights?.[ex.id] ?? ex.startKg, unit);
     const nextWt = convertWeight((state.liftWeights?.[ex.id] ?? ex.startKg) + 2.5, unit);
     const s = sug[ex.id];
@@ -67,7 +73,7 @@ export function formatForCoach(state) {
       : s === 'deload' ? '→ DELOAD (back off)'
       : s === 'repeat' ? '→ REPEAT (not yet ready)'
       : '(no recommendation yet)';
-    lines.push(`  ${ex.name}: ${wt}${unit} × ${ex.sets} sets × ${formatTarget(ex)}${isDistanceExercise(ex) ? '' : ' reps'}  [RPE target ${ex.rpe}]  ${status}`);
+    lines.push(`  ${ex.name}: ${wt}${unit} × ${ex.sets} sets × ${formatTarget(ex)}${dist ? '' : ' reps'}${dist ? '' : `  [RPE target ${ex.rpe}]`}  ${status}`);
   }
   lines.push('');
 
@@ -79,7 +85,7 @@ export function formatForCoach(state) {
     lines.push(`TODAY'S PLANNED WORKOUT — ${todayKey.toUpperCase()} (${todayTemplate.title || 'Session'})`);
     lines.push('---');
     for (const ex of (todayTemplate.exercises || [])) {
-      const wt = ex.isBodyweight ? 'bodyweight' : convertWeight(state.liftWeights?.[ex.id] ?? ex.startKg ?? 0, unit) + unit;
+      const wt = ex.isBodyweight || (isDistanceExercise(ex) && !isLoadedDistance(ex)) ? 'no load' : convertWeight(state.liftWeights?.[ex.id] ?? ex.startKg ?? 0, unit) + unit;
       lines.push(`  ${ex.name}: ${ex.sets} sets × ${formatTarget(ex)}${isDistanceExercise(ex) ? '' : ' reps'} @ ${wt}`);
     }
     lines.push('');
@@ -109,6 +115,9 @@ export function formatForCoach(state) {
       if (!d) continue;
       if (ex.isPlank) {
         lines.push(`  Plank: ${d.setsCompleted} set(s) done`);
+      } else if (d.metersPerSet?.length || isDistanceExercise(ex)) {
+        const load = isLoadedDistance(ex) && d.maxWeight > 0 ? `${convertWeight(d.maxWeight, unit)}${unit} × ` : '';
+        lines.push(`  ${ex.name}: ${load}${d.setsCompleted}/${d.setsPrescribed} sets — ${formatDistanceSets(d.metersPerSet, d.timePerSet)}`);
       } else {
         const wt = convertWeight(d.maxWeight || (state.liftWeights?.[ex.id] ?? ex.startKg), unit);
         const rpeStr = d.maxRPE > 0 ? ` @ RPE ${d.maxRPE}` : '';

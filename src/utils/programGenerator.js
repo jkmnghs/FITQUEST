@@ -1,4 +1,4 @@
-import { EX_CATALOG_MAP, getExerciseGroup, filterCatalogForEquipment, isDistanceExercise } from '../data/exerciseCatalog';
+import { EX_CATALOG_MAP, getExerciseGroup, filterCatalogForEquipment, isDistanceExercise, normalizeDistanceTarget } from '../data/exerciseCatalog';
 import { authPostJSON } from '../lib/authFetch';
 import { apiErrorMessage } from '../lib/apiError';
 import { blockedExerciseIds, applySubstitutions, applyCompetencySubstitutions } from './exerciseSubstitutions';
@@ -25,7 +25,7 @@ function normalizeGeneratedExercise(raw) {
   const startKg = Number.isFinite(Number(raw.startKg)) ? Number(raw.startKg)
     : entry?.startKg ?? 0;
 
-  return {
+  return normalizeDistanceTarget({
     ...raw,
     name: raw.name || entry?.name || raw.id,
     sets,
@@ -36,7 +36,7 @@ function normalizeGeneratedExercise(raw) {
     startKg,
     isBodyweight: raw.isBodyweight ?? entry?.isBodyweight ?? false,
     isPlank: raw.isPlank ?? entry?.isPlank ?? false,
-  };
+  });
 }
 
 /**

@@ -5,7 +5,7 @@ import { EXERCISES } from '../data/gameData';
 import { getPhase, convertWeight } from '../utils/gameLogic';
 import { formatForCoach, describeProgram } from '../utils/coachExport';
 import { sortedTrainingDays, slotLabel } from '../utils/session';
-import { EX_CATALOG, formatTarget } from '../data/exerciseCatalog';
+import { EX_CATALOG, formatTarget, normalizeDistanceTarget, isDistanceExercise, isLoadedDistance, formatDistanceSets } from '../data/exerciseCatalog';
 import { filterCatalogForEquipment, EQUIPMENT_DESC } from '../utils/programGenerator';
 import { authPostJSON } from '../lib/authFetch';
 import { apiErrorMessage } from '../lib/apiError';
@@ -127,7 +127,7 @@ EXERCISE SUBSTITUTIONS: If the user asks to swap or skip an exercise, suggest th
     const currentProgram = describeProgram(state);
     const availableCatalog = filterCatalogForEquipment(equipment);
     const catalog = availableCatalog.map(e =>
-      `${e.id}="${e.name}"${e.isBodyweight ? '[BW]' : e.isPlank ? '[Plank]' : `[${e.startKg}kg]`}${e.metric === 'distance' ? '[distance]' : ''}`
+      `${e.id}="${e.name}"${e.isBodyweight ? '[BW]' : e.isPlank ? '[Plank]' : (e.metric === 'distance' && !isLoadedDistance(e)) ? '' : `[${e.startKg}kg]`}${e.metric === 'distance' ? '[distance]' : ''}`
     ).join(', ');
     return `${base}
 You are ${name}'s personal program designer. You build and save evidence-based workout programs directly into their training schedule.
@@ -214,6 +214,12 @@ PHASE: ${weekLabel} — ${phase.name}: ${phase.desc}`;
     if (perfs.length === 0) return `  ${ex.name}: no logged sessions yet`;
 
     const lines = perfs.map(pf => {
+      if (isDistanceExercise(ex)) {
+        const load = isLoadedDistance(ex) && pf.maxWeight > 0 ? `${convertWeight(pf.maxWeight, unit)}${unit} × ` : '';
+        const missedD = pf.setsPrescribed > 0 && pf.setsCompleted < pf.setsPrescribed
+          ? ` MISSED ${pf.setsPrescribed - pf.setsCompleted} set(s)` : '';
+        return `Wk${pf.week ?? '?'}: ${load}${formatDistanceSets(pf.metersPerSet, pf.timePerSet)}${missedD}`;
+      }
       const reps = pf.repsPerSet.length > 0 ? pf.repsPerSet.join('/') : '—';
       const wt = convertWeight(pf.maxWeight, unit);
       const missed = pf.setsPrescribed > 0 && pf.setsCompleted < pf.setsPrescribed
@@ -248,7 +254,7 @@ PHASE: ${weekLabel} — ${phase.name}: ${phase.desc}`;
     const todayPlan = todayTemplate
       ? `TODAY'S WORKOUT (${todayKey.toUpperCase()} — ${todayTemplate.title || 'Session'}):\n` +
         (todayTemplate.exercises || []).map(ex => {
-          const wt = ex.isBodyweight ? 'bodyweight' : `${convertWeight(state.liftWeights?.[ex.id] ?? ex.startKg ?? 0, unit)}${unit}`;
+          const wt = (ex.isBodyweight || (isDistanceExercise(ex) && !isLoadedDistance(ex))) ? 'no load' : `${convertWeight(state.liftWeights?.[ex.id] ?? ex.startKg ?? 0, unit)}${unit}`;
           return `  ${ex.name}: ${ex.sets}×${formatTarget(ex)} @ ${wt}`;
         }).join('\n')
       : 'No workout scheduled today (rest day or no program set).';
@@ -322,7 +328,7 @@ Be specific and energetic.`;
         const planStr = tmpl
           ? `Today's plan (${tmpl.title || todayKey2}):\n` +
             (tmpl.exercises || []).map(ex => {
-              const wt = ex.isBodyweight ? 'bodyweight' : `${convertWeight(state.liftWeights?.[ex.id] ?? ex.startKg ?? 0, unit)}${unit}`;
+              const wt = (ex.isBodyweight || (isDistanceExercise(ex) && !isLoadedDistance(ex))) ? 'no load' : `${convertWeight(state.liftWeights?.[ex.id] ?? ex.startKg ?? 0, unit)}${unit}`;
               return `  ${ex.name}: ${ex.sets}×${formatTarget(ex)} @ ${wt}`;
             }).join('\n')
           : 'No program set for today.';
@@ -336,7 +342,8 @@ Be specific and energetic.`;
         const compliance = det.setsCompleted >= det.setsPrescribed ? 'completed as programmed' : `only ${det.setsCompleted} of ${det.setsPrescribed} prescribed sets`;
         const rpeStr = det.maxRPE > 0 ? `, RPE ${det.maxRPE}` : '';
         const wtStr = det.maxWeight > 0 ? `, ${convertWeight(det.maxWeight, unit)}${unit}` : '';
-        return `  ${ex.name}: ${compliance}${wtStr}${rpeStr}`;
+        const distStr = det.metersPerSet?.length ? `, ${formatDistanceSets(det.metersPerSet, det.timePerSet)}` : '';
+        return `  ${ex.name}: ${compliance}${wtStr}${distStr}${rpeStr}`;
       }).join('\n');
       const missed = getExercises(state).filter(e => !activeDone.includes(e.id)).map(e => e.name);
       return `Post-session analysis Week ${state.currentWeek}${sessionDateLabel}:
@@ -375,7 +382,13 @@ Explain the strategy concisely.`;
         e.name.toLowerCase().includes(exId || '') || e.id === exId
       );
       if (matched) {
-        return `Form coaching for ${matched.name}. My weight: ${convertWeight(state.liftWeights?.[matched.id] ?? matched.startKg, unit)}${unit}. Target: RPE ${matched.rpe}, ${matched.reps} reps × ${matched.sets} sets.
+        const dist = isDistanceExercise(matched);
+        const loadStr = (matched.isBodyweight || (dist && !isLoadedDistance(matched)))
+          ? '' : ` My weight: ${convertWeight(state.liftWeights?.[matched.id] ?? matched.startKg, unit)}${unit}.`;
+        const targetStr = dist
+          ? `${matched.sets} × ${formatTarget(matched)}`
+          : `RPE ${matched.rpe}, ${formatTarget(matched)} reps × ${matched.sets} sets`;
+        return `Form coaching for ${matched.name}.${loadStr} Target: ${targetStr}.
 Cover: setup, key cues, most common mistakes, one immediate improvement.`;
       }
       return `${state.name || 'Athlete'} wants form tips${userMessage ? ` on: "${userMessage}"` : ''}. Available: ${getExercises(state).map(e=>e.name).join(', ')}. Ask which exercise, then give coaching.`;
@@ -728,7 +741,7 @@ export default function AICoachTab({ state, onSaveHistory, onSaveProgram, unread
     if (!inputs.length) return;
     const updated = { ...(state.dayTemplates || {}) };
     for (const { day, title, sessionMinutes, exercises } of inputs) {
-      if (day) updated[day] = { title: title || '', sessionMinutes: sessionMinutes || 75, exercises: exercises || [] };
+      if (day) updated[day] = { title: title || '', sessionMinutes: sessionMinutes || 75, exercises: (exercises || []).map(normalizeDistanceTarget) };
     }
     onSaveProgram(updated);
     setMessages(prev => prev.map(m =>
@@ -1101,10 +1114,10 @@ function ExerciseList({ exercises }) {
           <div style={{ flex: 1, minWidth: 0 }}>
             <div style={{ fontSize: 14, fontWeight: 700, color: '#fff', overflowWrap: 'anywhere' }}>{ex.name}</div>
             <div style={{ fontSize: 11, color: 'var(--text3)', marginTop: 2 }}>
-              {ex.isBodyweight ? 'BW' : `${ex.startKg ?? 0}kg`}
+              {ex.isBodyweight ? 'BW' : (isDistanceExercise(ex) && !isLoadedDistance(ex)) ? 'No load' : `${ex.startKg ?? 0}kg`}
               {' · '}{ex.sets}×{formatTarget(ex)}
               {' · '}{ex.restSec >= 60 ? `${Math.round(ex.restSec / 60)}min` : `${ex.restSec}s`}
-              {' · '}RPE {ex.rpe}
+              {!isDistanceExercise(ex) && <>{' · '}RPE {ex.rpe}</>}
             </div>
           </div>
         </div>

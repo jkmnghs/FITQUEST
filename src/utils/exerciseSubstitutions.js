@@ -18,6 +18,11 @@ const SUBSTITUTION_RULES = [
   { region: 'knees', minSeverity: 'moderate', exerciseId: 'lunge',    substitute: 'stepup',   note: 'Low box — reduce knee stress' },
   { region: 'knees', minSeverity: 'moderate', exerciseId: 'dblunge',  substitute: 'stepup',   note: 'Low box — reduce knee stress' },
   { region: 'knees', minSeverity: 'moderate', exerciseId: 'dbsquat',  substitute: 'legpress', note: 'Knee-friendly alternative' },
+  // HYROX stations: loaded walking lunges and repeated jump landings are the
+  // highest knee loads in the catalog. Running is left in on purpose: many
+  // people with moderate knee pain still run, and pace is user-controlled.
+  { region: 'knees', minSeverity: 'moderate', exerciseId: 'sandbaglunge', substitute: 'stepup', note: 'Low box — reduce knee stress' },
+  { region: 'knees', minSeverity: 'moderate', exerciseId: 'burpeebj',     substitute: 'skierg', note: 'No jump landings — low-impact conditioning' },
 
   // Shoulder pain
   { region: 'shoulders', minSeverity: 'moderate', exerciseId: 'ohp',      substitute: 'landmine',   note: 'Shoulder-friendly pressing' },
@@ -44,6 +49,8 @@ const SUBSTITUTION_RULES = [
   { region: 'hips', minSeverity: 'moderate', exerciseId: 'dbrdl',   substitute: 'glutebridge', note: 'Hip-friendly posterior chain' },
   { region: 'hips', minSeverity: 'moderate', exerciseId: 'lunge',   substitute: 'stepup',      note: 'Reduced hip ROM' },
   { region: 'hips', minSeverity: 'moderate', exerciseId: 'dblunge', substitute: 'stepup',      note: 'Reduced hip ROM' },
+  { region: 'hips', minSeverity: 'moderate', exerciseId: 'sandbaglunge', substitute: 'stepup', note: 'Reduced hip ROM' },
+  { region: 'hips', minSeverity: 'moderate', exerciseId: 'burpeebj',     substitute: 'skierg', note: 'No deep hip flexion or jump landings' },
   { region: 'hips', minSeverity: 'moderate', exerciseId: 'squat',   substitute: 'legpress',    note: 'Fixed hip angle reduces impingement' },
   { region: 'hips', minSeverity: 'moderate', exerciseId: 'bwsquat', substitute: 'legpress',    note: 'Fixed hip angle reduces impingement' },
 

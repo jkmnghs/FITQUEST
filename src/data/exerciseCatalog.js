@@ -178,10 +178,46 @@ export function isDistanceExercise(exOrId) {
   return (EX_CATALOG_MAP[id]?.metric ?? exOrId?.metric) === 'distance';
 }
 
+/**
+ * Distance work that carries a load (sled, farmers carry, sandbag), as opposed
+ * to ergs and runs. Based on the catalog's starting load, not isBodyweight:
+ * the ergs use equipment 'machine', so isBodyweight is false for them too.
+ */
+export function isLoadedDistance(exOrId) {
+  const id = typeof exOrId === 'string' ? exOrId : exOrId?.id;
+  const entry = EX_CATALOG_MAP[id];
+  if (entry) return !entry.isBodyweight && Number(entry.startKg) > 0;
+  const obj = typeof exOrId === 'object' ? exOrId : null;
+  return !!obj && !obj.isBodyweight && Number(obj.startKg) > 0;
+}
+
+/**
+ * Distance exercises keep their target in `reps` (metres per set). Forces
+ * repMin = repMax = reps so a reps-style range (e.g. 8–12 from an AI save)
+ * can't stand in for the metres anywhere progression or display reads it.
+ */
+export function normalizeDistanceTarget(ex) {
+  if (!ex || !isDistanceExercise(ex)) return ex;
+  const reps = Number(ex.reps) > 0 ? Number(ex.reps) : Number(EX_CATALOG_MAP[ex.id]?.defaults?.reps) || 0;
+  if (!reps) return ex;
+  return { ...ex, reps, repMin: reps, repMax: reps };
+}
+
 /** "1000 m" / "1.5 km". */
 export function formatDistance(metres) {
   const m = Number(metres) || 0;
   return m >= 1000 && m % 100 === 0 ? `${m / 1000} km` : `${m} m`;
+}
+
+/**
+ * Logged distance sets for coach prompts: "1000 m, 1000 m in 4:00, 4:10".
+ * Times of 0 (not recorded) are left out.
+ */
+export function formatDistanceSets(metersPerSet, timePerSet) {
+  const m = (metersPerSet || []).filter(x => Number(x) > 0);
+  if (!m.length) return '—';
+  const t = (timePerSet || []).filter(x => Number(x) > 0);
+  return `${m.map(formatDistance).join(', ')}${t.length ? ` in ${t.map(formatDuration).join(', ')}` : ''}`;
 }
 
 /** Seconds → "m:ss" (or "h:mm:ss"). */

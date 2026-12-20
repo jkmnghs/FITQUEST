@@ -8,7 +8,7 @@ import { calcNutritionGoals, calcBMI, calcWaistToHeight } from '../utils/nutriti
 import { validateState, repairState } from '../utils/stateSchema';
 import { migrateState } from '../utils/stateMigrations';
 import { applySubstitutions, applyCompetencySubstitutions } from '../utils/exerciseSubstitutions';
-import { lookupExName, buildPrescription, isDistanceExercise } from '../data/exerciseCatalog';
+import { lookupExName, buildPrescription, isDistanceExercise, EX_CATALOG_MAP } from '../data/exerciseCatalog';
 import { todayDayKey, exercisesForDay, sortedTrainingDays } from '../utils/session';
 import { closeElapsedWeek, repairWeekAnchor } from '../utils/week';
 import { mergeCloudAndLocal, sameProgress } from '../utils/stateMerge';
@@ -620,7 +620,8 @@ export function useGameState(user) {
       // with the plank's coaching note still attached.
       const replaceAt = (list, idx) => {
         const previous = list[idx];
-        const sameKind = !!previous.isPlank === !!newEx.isPlank;
+        const sameKind = !!previous.isPlank === !!newEx.isPlank
+          && isDistanceExercise(previous) === isDistanceExercise(newEx);
         const prescription = buildPrescription(newEx.id, {
           preserveSets: sameKind ? previous.sets : undefined,
         });
@@ -777,9 +778,17 @@ export function useGameState(user) {
       // 2-for-2 rule: resolve against the session the user is actually logging,
       // which on a rest-day override is not today's (empty) template.
       const ex = exercisesForDay(prev, sessionDayKey || todayDayKey()).find(e => e.id === exId);
-      const targetReps = ex?.repMax ?? ex?.reps ?? 10;
+      // Distance work targets its metres (reps), never repMax: an AI-saved
+      // sled push can carry a reps-style repMax of 12 next to reps 25.
+      const targetReps = dist
+        ? (Number(ex?.reps) || Number(EX_CATALOG_MAP[exId]?.defaults?.reps) || Infinity)
+        : (ex?.repMax ?? ex?.reps ?? 10);
+      // A ticked distance set with the metres left blank is logged at the target
+      // (metersAssumed) but does not count as proof the target was hit.
       const allSetsHitTarget = setsCompleted >= baseSets &&
-        sets.filter(s => !s.isExtra && s.done).every(s => (dist ? (s.meters || 0) : (s.reps || 0)) >= targetReps);
+        sets.filter(s => !s.isExtra && s.done).every(s => dist
+          ? (!s.metersAssumed && (Number(s.meters) || 0) >= targetReps)
+          : (s.reps || 0) >= targetReps);
 
       // Unloaded distance work (a run, the ergs) has no weight to add.
       const loadable = !(dist && !(maxWeightUsed > 0));
