@@ -357,6 +357,11 @@ function finishExercise(raw, assessment) {
   });
 }
 
+/** Same logging shape: reps, plank seconds, or distance metres. */
+function sameLogKind(a, b) {
+  return !!a.isPlank === !!b.isPlank && isDistanceExercise(a) === isDistanceExercise(b);
+}
+
 function dedupe(exercises) {
   const seen = new Set();
   return exercises.filter(e => (seen.has(e.id) ? false : (seen.add(e.id), true)));
@@ -422,10 +427,12 @@ export function buildTemplates(parsed, plan, assessment = {}) {
     // whatever same-group exercise reconcileWithCatalog would pick.
     const original = session.exercises.map(normalizeGeneratedExercise);
     let exercises = applyCompetencySubstitutions(
-      applySubstitutions(original, assessment.painRegions),
+      applySubstitutions(original, assessment.painRegions, { dedupe: false }),
       assessment.movementCompetency,
-    ).map((ex, j) => (ex.id === original[j].id ? ex : {
-      // Substitutions replace in place; keep the model's prescription.
+    ).map((ex, j) => (ex.id === original[j].id || !sameLogKind(ex, original[j]) ? ex : {
+      // Substitutions replace in place; keep the model's prescription when it
+      // still means the same thing. A 50 m sandbag lunge swapped for step-ups
+      // takes the step-up's own reps, not "50".
       ...ex,
       sets: original[j].sets, reps: original[j].reps, repMin: original[j].repMin,
       repMax: original[j].repMax, restSec: original[j].restSec, rpe: original[j].rpe,

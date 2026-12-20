@@ -23,6 +23,11 @@ const SUBSTITUTION_RULES = [
   // people with moderate knee pain still run, and pace is user-controlled.
   { region: 'knees', minSeverity: 'moderate', exerciseId: 'sandbaglunge', substitute: 'stepup', note: 'Low box — reduce knee stress' },
   { region: 'knees', minSeverity: 'moderate', exerciseId: 'burpeebj',     substitute: 'skierg', note: 'No jump landings — low-impact conditioning' },
+  // Plyometrics: repeated jump landings load the knee far more than the
+  // strength moves above. Swaps keep the slot but take the landing out.
+  { region: 'knees', minSeverity: 'moderate', exerciseId: 'boxjump',   substitute: 'stepup',   note: 'Same box, no landing' },
+  { region: 'knees', minSeverity: 'moderate', exerciseId: 'jumpsquat', substitute: 'glute',    note: 'Knee-friendly lower body — no jump landing' },
+  { region: 'knees', minSeverity: 'moderate', exerciseId: 'burpees',   substitute: 'mtnclimp', note: 'Same conditioning, no jump or squat landing' },
 
   // Shoulder pain
   { region: 'shoulders', minSeverity: 'moderate', exerciseId: 'ohp',      substitute: 'landmine',   note: 'Shoulder-friendly pressing' },
@@ -93,7 +98,7 @@ function buildSubstitute(substituteId, note) {
  * Apply pain-based exercise substitutions to a program.
  * Returns a new exercises array with swaps applied.
  */
-export function applySubstitutions(exercises, painRegions) {
+export function applySubstitutions(exercises, painRegions, { dedupe = true } = {}) {
   if (!painRegions || !exercises) return exercises;
 
   let result = [...exercises];
@@ -107,6 +112,15 @@ export function applySubstitutions(exercises, painRegions) {
         result[idx] = buildSubstitute(rule.substitute, rule.note);
       }
     }
+  }
+
+  // Several rules share a substitute (lunge, sandbag lunge and box jump all
+  // → step-up). Logging is keyed by id, so a second copy would collide; keep
+  // the first. Callers that line results up with the input by index (the
+  // generator) pass { dedupe: false } and dedupe afterwards themselves.
+  if (dedupe) {
+    const seen = new Set();
+    result = result.filter(e => (seen.has(e.id) ? false : (seen.add(e.id), true)));
   }
 
   // Warn in dev when an exercise has no substitute for an active injury

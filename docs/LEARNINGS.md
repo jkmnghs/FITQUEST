@@ -4,6 +4,26 @@ Lessons from bugs we found and fixed, so the same mistakes don't come back. Newe
 
 ---
 
+## 2026-12-20 (follow-up): Plyometrics and knee pain
+
+Moderate knee pain now also swaps Box Jump → Step-up, Jump Squat → Glute Bridge and Burpees → Mountain Climbers. Jump Squat wasn't in the original ask but has the same landing impact.
+
+Adding these turned up two more bugs:
+
+| Bug | Root cause | Fix |
+|-----|-----------|-----|
+| Two Step-ups with the same id in one session | Lunge, DB lunge, sandbag lunge and box jump all swap to `stepup`. Logging (`todayExDetails[exId]`) is keyed by id, so the copies would collide. | `applySubstitutions` drops later duplicates by default |
+| A 50 m sandbag lunge swapped for step-ups would be prescribed as 50 step-ups | The generator copies the model's sets/reps onto the substitute, even when the swap changes the logging type (metres → reps) | It keeps the model's prescription only when both are the same kind (reps / plank / distance). Otherwise the substitute's own catalog prescription is used (3 × 10). |
+
+### Lessons
+
+9. **Shared substitutes create duplicates.** When many rules map to one target, dedupe the result. Any list keyed by id must never hold the same id twice.
+10. **Check how callers use a function's output before changing its length.** The generator lines substitution results up with the input by index (`original[j]`). Dropping an item inside `applySubstitutions` would have shifted every later exercise onto the wrong prescription. The fix was a `{ dedupe: false }` option for that caller, which dedupes later anyway.
+11. **Carrying values across a swap is only safe when the units match.** "50" means metres on a sandbag lunge and reps on a step-up. The same check (plank and distance kind must match) now guards both the manual swap (`sameKind` in `useGameState`) and the generator (`sameLogKind`).
+12. **Make tests fail loudly.** A test that wraps its check in `if (step)` passes when the thing it checks never appears. Assert that it exists first.
+
+---
+
 ## 2026-12-20: Distance exercises (HYROX + cardio) review fixes
 
 A code review of the HYROX/cardio feature (#102) found 8 bugs. All fixed, plus two extra places that had the same problem.
@@ -42,5 +62,5 @@ A code review of the HYROX/cardio feature (#102) found 8 bugs. All fixed, plus t
 
 - The full signed-in app wasn't driven end to end: it needs Supabase credentials, which this environment doesn't have. Check it on a Vercel preview.
 - `completeExercise` progression logic lives inside the `useGameState` hook and has no unit test. It was checked by reading the code and by logging sets through the modal, not by an automated test. It's worth pulling into a pure function in `utils/` so it can be tested.
-- Already there before this change: Box Jumps and Burpees aren't blocked for knee pain either. They have the same jump-landing concern as burpee broad jumps.
+- ~~Box Jumps and Burpees not blocked for knee pain~~: fixed in the follow-up below.
 - Pain substitutes don't check equipment. A bodyweight-only user with moderate knee pain whose program somehow has burpee broad jumps would get SkiErg. This rarely matters because the generator already removes blocked ids from the pool.

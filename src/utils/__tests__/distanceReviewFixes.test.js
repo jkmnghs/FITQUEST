@@ -3,7 +3,7 @@ import {
   isLoadedDistance, normalizeDistanceTarget, formatDistanceSets, buildPrescription,
 } from '../../data/exerciseCatalog';
 import { applySubstitutions, blockedExerciseIds } from '../exerciseSubstitutions';
-import { buildGenerationPlan } from '../programGenerator';
+import { buildGenerationPlan, buildTemplates } from '../programGenerator';
 import { formatForCoach } from '../coachExport';
 
 describe('knee and hip pain cover the HYROX lunge and jump stations', () => {
@@ -80,5 +80,49 @@ describe('coach sees distance and time, not "0 reps"', () => {
     expect(text).toContain('SkiErg: 2/2 sets — 1 km, 1 km in 4:00, 4:10');
     expect(text).not.toMatch(/SkiErg: 0kg/);
     expect(text).not.toMatch(/SkiErg[^\n]*RPE target/);
+  });
+});
+
+describe('knee pain covers plyometrics', () => {
+  it('blocks box jumps, jump squats and burpees at moderate knee pain', () => {
+    const blocked = blockedExerciseIds({ knees: 'moderate' }, {});
+    for (const id of ['boxjump', 'jumpsquat', 'burpees']) expect(blocked.has(id), id).toBe(true);
+  });
+
+  it('swaps them for no-landing alternatives', () => {
+    const out = applySubstitutions(
+      [{ id: 'boxjump' }, { id: 'jumpsquat' }, { id: 'burpees' }], { knees: 'moderate' },
+    );
+    expect(out.map(e => e.id)).toEqual(['stepup', 'glute', 'mtnclimp']);
+  });
+
+  it('never produces two copies of the same substitute', () => {
+    const out = applySubstitutions(
+      [{ id: 'lunge' }, { id: 'boxjump' }, { id: 'sandbaglunge' }, { id: 'bench' }], { knees: 'moderate' },
+    );
+    const ids = out.map(e => e.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ids).toEqual(['stepup', 'bench']);
+  });
+});
+
+describe('generator keeps substitutes aligned and sensible', () => {
+  it('can skip dedupe so results stay index-aligned', () => {
+    const out = applySubstitutions([{ id: 'lunge' }, { id: 'boxjump' }], { knees: 'moderate' }, { dedupe: false });
+    expect(out.map(e => e.id)).toEqual(['stepup', 'stepup']);
+  });
+
+  it('a sandbag lunge that slips through becomes step-ups with step-up reps, not 50', () => {
+    const a = { equipment: 'full_gym', level: 'intermediate', sessionLength: 60, goal: 'fat_loss', trainingDays: ['mon', 'wed', 'fri'], painRegions: { knees: 'moderate' } };
+    const plan = buildGenerationPlan(a);
+    const e = (id, reps = 10) => ({ id, sets: 3, reps, repMin: reps, repMax: reps, restSec: 120, rpe: 8, note: '' });
+    const day = [e('legpress'), e('bench'), e('bbrow'), e('rdl'), e('sandbaglunge', 50), e('lunge')];
+    const { templates } = buildTemplates({ sessions: ['mon', 'wed', 'fri'].map(d => ({ day: d, title: 'X', exercises: day })) }, plan, a);
+    const ids = templates.mon.exercises.map(x => x.id);
+    expect(ids).not.toContain('sandbaglunge');
+    expect(new Set(ids).size).toBe(ids.length);
+    const step = templates.mon.exercises.find(x => x.id === 'stepup');
+    expect(step).toBeTruthy();
+    expect(step.reps).toBe(10);
   });
 });
