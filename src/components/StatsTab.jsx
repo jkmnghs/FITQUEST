@@ -2,6 +2,7 @@ import React from 'react';
 import { EXERCISES } from '../data/gameData';
 import { EX_CATALOG, lookupExName } from '../data/exerciseCatalog';
 import { convertWeight } from '../utils/gameLogic';
+import { suggestionLabel } from '../utils/progression';
 import { Zap, Dumbbell, Weight, Flame, TrendingDown, Ruler, Medal, Moon } from 'lucide-react';
 import CountUp from './CountUp';
 
@@ -78,13 +79,13 @@ export default function StatsTab({ state }) {
             backdropFilter: 'blur(20px)'
           }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 8 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
                 <span style={{ fontSize: 14, fontWeight: 700 }}>{ex.name || lookupExName(ex.id)}</span>
-                {sug === 'increase' && <MiniTag color="var(--green)" bg="rgba(0,230,118,0.12)" border="rgba(0,230,118,0.2)">↑ +2.5</MiniTag>}
-                {sug === 'repeat'   && <MiniTag color="var(--gold)"  bg="rgba(255,214,0,0.1)"   border="rgba(255,214,0,0.2)">= REPEAT</MiniTag>}
-                {sug === 'deload'   && <MiniTag color="var(--red)"   bg="rgba(255,23,68,0.1)"   border="rgba(255,23,68,0.2)">↓ DELOAD</MiniTag>}
+                {sug === 'increase' && <MiniTag color="var(--green)" bg="rgba(0,230,118,0.12)" border="rgba(0,230,118,0.2)">{suggestionLabel(sug, ex)}</MiniTag>}
+                {sug === 'repeat'   && <MiniTag color="var(--gold)"  bg="rgba(255,214,0,0.1)"   border="rgba(255,214,0,0.2)">{suggestionLabel(sug, ex)}</MiniTag>}
+                {sug === 'deload'   && <MiniTag color="var(--red)"   bg="rgba(255,23,68,0.1)"   border="rgba(255,23,68,0.2)">{suggestionLabel(sug, ex)}</MiniTag>}
               </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--text2)' }}>
+              <div style={{ display: 'flex', alignItems: 'center', flexShrink: 0, gap: 6, fontSize: 12, color: 'var(--text2)' }}>
                 <span style={{ fontWeight: 700 }}>{convWt > 0 ? `${convWt} ${unit}` : '—'}</span>
                 {gain > 0.1 && <span style={{ color: 'var(--green)' }}>+{gain.toFixed(1)}</span>}
                 {pr && <span style={{

@@ -1,5 +1,6 @@
 import { EXERCISES, ACHIEVEMENTS } from '../data/gameData';
 import { getPhase, convertWeight } from './gameLogic';
+import { suggestionLabel } from './progression';
 import { sortedTrainingDays, templateForDay, exercisesForDay } from './session';
 import { formatTarget, formatDistance, isDistanceExercise, isLoadedDistance, formatDistanceSets } from '../data/exerciseCatalog';
 
@@ -67,12 +68,7 @@ export function formatForCoach(state) {
       continue;
     }
     const wt = convertWeight(state.liftWeights?.[ex.id] ?? ex.startKg, unit);
-    const nextWt = convertWeight((state.liftWeights?.[ex.id] ?? ex.startKg) + 2.5, unit);
-    const s = sug[ex.id];
-    const status = s === 'increase' ? `→ READY TO INCREASE to ${nextWt}${unit}`
-      : s === 'deload' ? '→ DELOAD (back off)'
-      : s === 'repeat' ? '→ REPEAT (not yet ready)'
-      : '(no recommendation yet)';
+    const status = suggestionLabel(sug[ex.id], ex) ?? '(no recommendation yet)';
     lines.push(`  ${ex.name}: ${wt}${unit} × ${ex.sets} sets × ${formatTarget(ex)}${dist ? '' : ' reps'}${dist ? '' : `  [RPE target ${ex.rpe}]`}  ${status}`);
   }
   lines.push('');

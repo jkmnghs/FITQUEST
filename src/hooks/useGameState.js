@@ -8,11 +8,11 @@ import { calcNutritionGoals, calcBMI, calcWaistToHeight } from '../utils/nutriti
 import { validateState, repairState } from '../utils/stateSchema';
 import { migrateState } from '../utils/stateMigrations';
 import { applySubstitutions, applyCompetencySubstitutions } from '../utils/exerciseSubstitutions';
-import { lookupExName, buildPrescription, isDistanceExercise, EX_CATALOG_MAP } from '../data/exerciseCatalog';
+import { lookupExName, buildPrescription, isDistanceExercise } from '../data/exerciseCatalog';
 import { todayDayKey, exercisesForDay, sortedTrainingDays } from '../utils/session';
 import { closeElapsedWeek, repairWeekAnchor, completeWeekIfDone, weekCompleteMessage, sessionsNeededIn, unfilePlan } from '../utils/week';
 import { applySessionsPerWeek, withSessionCount, sessionInProgress } from '../utils/sessionsPerWeek';
-import { workingWeight } from '../utils/progression';
+import { workingWeight, recordWeight, isHarder, nextSuggestion } from '../utils/progression';
 import { mergeCloudAndLocal, sameProgress } from '../utils/stateMerge';
 
 /**
@@ -760,11 +760,15 @@ export function useGameState(user) {
       const avgRPE = rpeCount > 0 ? totalRPE / rpeCount : 0;
       // Any day is a training day while the week still has sessions to do.
       const matchesPrescribedDay = (prev.weekProgress?.[prev.currentWeek]?.count || 0) < (prev.sessionsPerWeek || 3);
+      // Found in the session the user is actually logging, which on a rest-day
+      // override is not today's (empty) template.
+      const ex = exercisesForDay(prev, sessionDayKey || todayDayKey()).find(e => e.id === exId);
       const previousWeight = prev.liftWeights?.[exId] || 0;
       // The working weight, not the heaviest set: one heavy extra set is a PR try,
       // not more load.
-      const working = workingWeight(sets);
-      const overloadAchieved = !isDeload && working > previousWeight && previousWeight > 0;
+      const working = workingWeight(sets, ex);
+      const overloadAchieved = !isDeload && working > 0 && previousWeight > 0
+        && isHarder(working, previousWeight, ex);
 
       const weeklyState = {
         completedSessions: prev.weekProgress?.[prev.currentWeek]?.count || 0,
@@ -786,55 +790,29 @@ export function useGameState(user) {
       const baseSets = sets.filter(s => !s.isExtra).length;
       const extraSets = sets.filter(s => s.isExtra).length;
 
-      // Progressive overload — RPE-based + 2-for-2 rule tracking
-      let overloadSuggestions = { ...prev.overloadSuggestions };
       let weeklyRPE = { ...prev.weeklyRPE };
-      let consecutiveCompletions = { ...prev.consecutiveCompletions };
-
       if (!isDeload && maxRPE > 0) {
         if (!weeklyRPE[exId]) weeklyRPE[exId] = {};
         weeklyRPE[exId][prev.currentWeek] = maxRPE;
-        if (maxRPE <= 8) overloadSuggestions[exId] = 'increase';
-        else if (maxRPE === 9) overloadSuggestions[exId] = 'repeat';
-        else overloadSuggestions[exId] = 'deload';
       }
 
-      // 2-for-2 rule: resolve against the session the user is actually logging,
-      // which on a rest-day override is not today's (empty) template.
-      const ex = exercisesForDay(prev, sessionDayKey || todayDayKey()).find(e => e.id === exId);
-      // Distance work targets its metres (reps), never repMax: an AI-saved
-      // sled push can carry a reps-style repMax of 12 next to reps 25.
-      const targetReps = dist
-        ? (Number(ex?.reps) || Number(EX_CATALOG_MAP[exId]?.defaults?.reps) || Infinity)
-        : (ex?.repMax ?? ex?.reps ?? 10);
-      // A ticked distance set with the metres left blank is logged at the target
-      // (metersAssumed) but does not count as proof the target was hit.
-      const allSetsHitTarget = setsCompleted >= baseSets &&
-        sets.filter(s => !s.isExtra && s.done).every(s => dist
-          ? (!s.metersAssumed && (Number(s.meters) || 0) >= targetReps)
-          : (s.reps || 0) >= targetReps);
-
-      // Unloaded distance work (a run, the ergs) has no weight to add.
-      const loadable = !(dist && !(maxWeightUsed > 0));
-      if (!loadable) {
-        // nothing to progress
-      } else if (!isDeload && allSetsHitTarget) {
-        consecutiveCompletions[exId] = (consecutiveCompletions[exId] || 0) + 1;
-        if (consecutiveCompletions[exId] >= 2) {
-          overloadSuggestions[exId] = 'increase';
-        }
-      } else if (!isDeload) {
-        consecutiveCompletions[exId] = 0;
+      // The badge on the card. A deload week is light on purpose and says nothing.
+      const overloadSuggestions = { ...prev.overloadSuggestions };
+      if (!isDeload) {
+        const suggestion = nextSuggestion(sets, ex);
+        if (suggestion) overloadSuggestions[exId] = suggestion;
+        else delete overloadSuggestions[exId];
       }
 
       // PRs
       let personalRecords = { ...prev.personalRecords };
       let newPR = false;
-      if (!isDeload && maxWeightUsed > 0) {
+      const best = recordWeight(sets, ex);
+      if (!isDeload && best > 0) {
         const cur = personalRecords[exId];
-        if (!cur || maxWeightUsed > cur.weight) {
+        if (!cur || isHarder(best, cur.weight, ex)) {
           personalRecords[exId] = {
-            weight: maxWeightUsed,
+            weight: best,
             week: prev.currentWeek,
             date: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
           };
@@ -869,7 +847,7 @@ export function useGameState(user) {
         todayExDone, todayExDetails,
         todaySessionFinished: false,
         sessionStartTime,
-        overloadSuggestions, weeklyRPE, consecutiveCompletions,
+        overloadSuggestions, weeklyRPE,
         personalRecords, liftWeights,
         dailyXPEarned: (prev.dailyXPEarned || 0) + pendingXP,
         log: pruneOldEntries([...prev.log, logEntry])

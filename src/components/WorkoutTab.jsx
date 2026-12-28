@@ -13,6 +13,7 @@ import { getPickerCategories, isDistanceExercise, formatDistance, formatDuration
 import { useConfirm } from './ui/ConfirmDialog';
 import { haptic } from '../utils/haptics';
 import { getLastPerformance, formatLoggedSets } from '../utils/exerciseHistory';
+import { suggestionLabel } from '../utils/progression';
 import { resolveWeekDays, defaultViewingWeek } from '../utils/week';
 import { slotNumber } from '../utils/session';
 
@@ -700,9 +701,9 @@ export default function WorkoutTab({ state, exercises, currentDayName, isRestDay
                   }}>
                     {isDone && <Check size={15} color="var(--color-success)" strokeWidth={3} />}
                     <span>{ex.name}</span>
-                    {!isDone && sug === 'increase' && <Badge color="var(--green)" bg="rgba(0,230,118,0.12)" border="rgba(0,230,118,0.2)">↑ +2.5</Badge>}
-                    {!isDone && sug === 'repeat' && <Badge color="var(--gold)" bg="rgba(255,214,0,0.1)" border="rgba(255,214,0,0.2)">= SAME</Badge>}
-                    {!isDone && sug === 'deload' && <Badge color="var(--red)" bg="rgba(255,23,68,0.1)" border="rgba(255,23,68,0.2)">↓ DELOAD</Badge>}
+                    {!isDone && sug === 'increase' && <Badge color="var(--green)" bg="rgba(0,230,118,0.12)" border="rgba(0,230,118,0.2)">{suggestionLabel(sug, ex)}</Badge>}
+                    {!isDone && sug === 'repeat' && <Badge color="var(--gold)" bg="rgba(255,214,0,0.1)" border="rgba(255,214,0,0.2)">{suggestionLabel(sug, ex)}</Badge>}
+                    {!isDone && sug === 'deload' && <Badge color="var(--red)" bg="rgba(255,23,68,0.1)" border="rgba(255,23,68,0.2)">{suggestionLabel(sug, ex)}</Badge>}
                   </div>
                   {ex.note && (
                     <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-secondary)', marginTop: 3 }}>{ex.note}</div>

@@ -127,7 +127,7 @@ export const DEFAULT_STATE = {
   liftHistory: { squat: [], bench: [], rdl: [], pulldown: [], ohp: [], legcurl: [] },
   weeklyRPE: {},
   overloadSuggestions: {},
-  consecutiveCompletions: {},  // { [exId]: number } — for 2-for-2 progressive overload rule
+  consecutiveCompletions: {},  // no longer used: the badge goes by reps (utils/progression)
   personalRecords: {},
   sessionStartTime: null,
   weeklyCheckins: [],

@@ -13,6 +13,7 @@ import {
   getRecentPerformances, sessionEstimated1RM, getStrengthTrend,
   sessionsInLastDays, lastSessionDate,
 } from '../utils/exerciseHistory';
+import { suggestionLabel } from '../utils/progression';
 import { getBodyMetrics, formatBodyData, formatCheckinTrend, getHeightCm } from '../utils/bodyMetrics';
 
 const DAY_FULL = { mon: 'Monday', tue: 'Tuesday', wed: 'Wednesday', thu: 'Thursday', fri: 'Friday', sat: 'Saturday', sun: 'Sunday' };
@@ -57,6 +58,13 @@ const SAVE_PROGRAM_TOOL = {
 // Helper: get the user's active exercise list, falling back to the default barbell set
 function getExercises(state) {
   return state.activeExercises?.length ? state.activeExercises : EXERCISES;
+}
+
+/** One lift the way its card shows it: "Bench Press: 55kg [↑ ADD WEIGHT]". */
+function liftStatus(state, ex) {
+  const wt = convertWeight(state.liftWeights?.[ex.id] ?? ex.startKg, state.unit);
+  const label = suggestionLabel(state.overloadSuggestions?.[ex.id], ex);
+  return `${ex.name}: ${wt}${state.unit}${label ? ` [${label}]` : ''}`;
 }
 
 const COACH_MODES = [
@@ -193,13 +201,8 @@ PROGRAM: ${exercises.map(e => e.name).join(', ')}
 PHASE: ${weekLabel} — ${phase.name}: ${phase.desc}`;
   }
 
-  const sug = state.overloadSuggestions || {};
   const exercises = getExercises(state);
-  const liftSummary = exercises.filter(e => !e.isPlank).map(ex => {
-    const wt = convertWeight(state.liftWeights?.[ex.id] ?? ex.startKg, unit);
-    const s = sug[ex.id];
-    return `  ${ex.name}: ${wt}${unit}${s ? ` [${s === 'increase' ? '↑ ready' : s === 'repeat' ? '= repeat' : '↓ deload'}]` : ''}`;
-  }).join('\n');
+  const liftSummary = exercises.filter(e => !e.isPlank).map(ex => `  ${liftStatus(state, ex)}`).join('\n');
 
   // Actual performance, not just the current working weight.
   //
@@ -299,14 +302,12 @@ function buildUserPrompt(mode, state, userMessage) {
     case 'pep': {
       const weekSessions = state.weekProgress?.[state.currentWeek]?.count || 0;
       const increases = Object.entries(sug).filter(([,v]) => v === 'increase').map(([k]) => {
-        const exercises = getExercises(state);
-        const ex = exercises.find(e => e.id === k);
-        const wt = convertWeight((state.liftWeights?.[k] ?? 0) + 2.5, unit);
-        return ex ? `${ex.name} → ${wt}${unit}` : k;
+        const ex = getExercises(state).find(e => e.id === k);
+        return ex ? liftStatus(state, ex) : k;
       });
       const userName = state.name || 'Athlete';
       return `Pre-workout pep talk for Week ${state.currentWeek}, Session ${weekSessions + 1}/${state.sessionsPerWeek || 3}. Streak: ${state.streak} days.
-${increases.length > 0 ? `Weight increases today: ${increases.join(', ')}` : 'Maintaining current weights.'}
+${increases.length > 0 ? `Ready to progress today: ${increases.join(', ')}` : 'Maintaining current weights.'}
 ${userMessage ? `${userName}'s note: "${userMessage}"` : ''}
 Be specific and energetic.`;
     }
@@ -360,9 +361,7 @@ What went well, what to watch, what it means for next session. Do not reference 
       }
       const fmt = (arr) => arr.map(([k]) => {
         const ex = getExercises(state).find(e => e.id === k);
-        const cur = convertWeight(state.liftWeights?.[k] ?? 0, unit);
-        const next = convertWeight((state.liftWeights?.[k] ?? 0) + 2.5, unit);
-        return ex ? `  ${ex.name}: ${cur} → ${next}${unit}` : k;
+        return ex ? `  ${liftStatus(state, ex)}` : k;
       }).join('\n');
       const increases = Object.entries(sug).filter(([,v]) => v === 'increase');
       const repeats = Object.entries(sug).filter(([,v]) => v === 'repeat');
@@ -1327,7 +1326,7 @@ function getPlaceholder(modeId) {
   switch (modeId) {
     case 'pep':      return 'Feeling a bit tired today...';
     case 'analysis': return 'My squat felt heavy today...';
-    case 'overload': return 'Should I add 2.5kg to everything?';
+    case 'overload': return 'Which lift should go up first?';
     case 'form':     return 'squat  (or bench, rdl, etc.)';
     case 'checkin':  return 'Am I on track for my goal?';
     case 'build':    return 'e.g. Swap bench for incline in Session 1';
@@ -1355,7 +1354,7 @@ function getModeDescription(modeId, state) {
   switch (modeId) {
     case 'pep':      return `Hit the button below to get a fired-up pre-workout pep talk tailored to Week ${week} and your current progress. Or add a note about how you're feeling.`;
     case 'analysis': return `Get an AI breakdown of today's session. Works best after completing some exercises. ${sessions === 0 ? 'Complete your first workout to unlock full analysis.' : `You've done ${sessions} sessions total.`}`;
-    case 'overload': return 'Get your exact progressive overload plan for next session, based on your RPE data. Shows which lifts to increase, repeat, or back off.';
+    case 'overload': return 'Get your progressive overload plan for next session, based on the reps you logged. Shows which lifts to increase, repeat, or back off.';
     case 'form':     return 'Ask for form tips on any exercise: Squat, Bench, RDL, Lat Pulldown, OHP, Leg Curl, or Plank. Type the exercise name or hit a quick button.';
     case 'checkin':  return `Review your progress across ${state.weeklyCheckins?.length || 0} check-ins. Get an honest assessment of your weight trend and what it means.`;
     case 'build':    return 'Tell the AI what kind of session you want and it will design a full exercise program for that day — sets, reps, rest, RPE — then show you a preview to confirm before saving.';

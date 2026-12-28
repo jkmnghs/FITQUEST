@@ -355,12 +355,9 @@ export default function ExerciseModal({ state, exId, exercises, week, unit, lift
         const hasTyped = Number.isFinite(typed) && typed > 0;
         const meters = hasTyped ? typed : (s.done ? Number(ex.reps) || 0 : 0);
         return {
-          // No RPE column for distance sets: the default 8 would otherwise read
-          // as "easy, add weight" on a run.
+          // No RPE column for distance sets, so the default 8 is not an answer.
           ...s, weightKg: isLoadedDistance(ex) ? weightKg : 0, reps: 0, rpe: 0,
           meters: Math.min(100000, Math.max(0, meters)),
-          // Blank but ticked: logged at target, excluded from 2-for-2 progression.
-          metersAssumed: !hasTyped && !!s.done,
           time: parseDuration(s.timeText) ?? 0,
         };
       }

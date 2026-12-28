@@ -75,7 +75,7 @@ export function maybeFireOpenNotification(state) {
       ? `💪 Time to train — ${increases} lift${increases > 1 ? 's' : ''} ready to increase!`
       : `⚔️ ${Math.max(0, (state.sessionsPerWeek || 3) - (state.weekProgress?.[state.currentWeek]?.count || 0))} session(s) left this week — let's go, ${userName}!`;
     const body = increases > 0
-      ? 'Your RPE was ≤8 last session. Progressive overload time!'
+      ? 'You hit the top of your rep range last time. Progressive overload time!'
       : 'Any day works — just get them in before Sunday to keep your streak.';
     showLocalNotification(title, body);
     localStorage.setItem('fitquest-last-notif', t);
