@@ -1,3 +1,5 @@
+import { convertWeight } from './gameLogic';
+
 /**
  * Derives per-exercise history from the session log.
  *
@@ -11,39 +13,30 @@
  * Most recent completed performance of one exercise, excluding today's
  * in-progress session.
  *
- * @returns {{ maxWeight:number, repsPerSet:number[], setsCompleted:number,
- *             setsPrescribed:number, maxRPE:number, dateStr:string,
- *             week:number }|null}
+ * @returns {{ maxWeight:number, repsPerSet:number[], weightPerSet:number[],
+ *             setsCompleted:number, setsPrescribed:number, maxRPE:number,
+ *             dateStr:string, week:number }|null}
  */
 export function getLastPerformance(state, exId) {
-  if (!state || !exId) return null;
-  const log = state.log;
-  if (!Array.isArray(log)) return null;
+  return getRecentPerformances(state, exId, 1)[0] ?? null;
+}
 
-  // Walk backwards: the log is append-ordered, so the last match is the latest.
-  for (let i = log.length - 1; i >= 0; i--) {
-    const entry = log[i];
-    if (!entry || entry.type !== 'session') continue;
-    const detail = entry.exerciseDetails?.[exId];
-    if (!detail) continue;
-    // A session where the exercise was on the card but never logged carries no
-    // useful reference weight.
-    if (!(detail.setsCompleted > 0)) continue;
-
-    return {
-      maxWeight: detail.maxWeight || 0,
-      repsPerSet: Array.isArray(detail.repsPerSet) ? detail.repsPerSet.filter(r => r > 0) : [],
-      // Distance work (runs, ergs, sleds): metres and seconds per set.
-      metersPerSet: Array.isArray(detail.metersPerSet) ? detail.metersPerSet.filter(m => m > 0) : [],
-      timePerSet: Array.isArray(detail.timePerSet) ? detail.timePerSet : [],
-      setsCompleted: detail.setsCompleted || 0,
-      setsPrescribed: detail.setsPrescribed || 0,
-      maxRPE: detail.maxRPE || 0,
-      dateStr: entry.dateStr || entry.date || '',
-      week: entry.week ?? null,
-    };
-  }
-  return null;
+/**
+ * "55kg × 8, 7, 6 · 60kg × 5": the reps of each set behind the weight they were
+ * done with. Sessions logged before weights were kept per set only know the
+ * heaviest one, which then stands for all of them.
+ */
+export function formatLoggedSets(perf, unit) {
+  const groups = [];
+  perf.repsPerSet.forEach((reps, i) => {
+    const load = convertWeight(perf.weightPerSet[i] ?? perf.maxWeight, unit);
+    const current = groups[groups.length - 1];
+    if (current?.load === load) current.reps.push(reps);
+    else groups.push({ load, reps: [reps] });
+  });
+  return groups
+    .map(g => `${g.load > 0 ? `${g.load}${unit} × ` : ''}${g.reps.join(', ')}`)
+    .join(' · ');
 }
 
 /**
@@ -112,8 +105,7 @@ export function platesPerSide(targetKg, barKg = 20, plates = PLATES_KG) {
 /**
  * The last `limit` completed performances of one exercise, most recent first.
  *
- * Same source and filtering as getLastPerformance — this just doesn't stop at
- * the first hit, because a single data point can't distinguish "progressing"
+ * More than one, because a single data point can't distinguish "progressing"
  * from "stalled for a month".
  */
 export function getRecentPerformances(state, exId, limit = 3) {
@@ -121,19 +113,27 @@ export function getRecentPerformances(state, exId, limit = 3) {
   const log = state.log;
   if (!Array.isArray(log)) return [];
 
+  // Walk backwards: the log is append-ordered, so the last match is the latest.
   const out = [];
   for (let i = log.length - 1; i >= 0 && out.length < limit; i--) {
     const entry = log[i];
     if (!entry || entry.type !== 'session') continue;
     const detail = entry.exerciseDetails?.[exId];
     if (!detail) continue;
+    // A session where the exercise was on the card but never logged carries no
+    // useful reference weight.
     if (!(detail.setsCompleted > 0)) continue;
 
+    const reps = Array.isArray(detail.repsPerSet) ? detail.repsPerSet : [];
+    // Distance work (runs, ergs, sleds): metres and seconds per set.
+    const meters = Array.isArray(detail.metersPerSet) ? detail.metersPerSet : [];
+    const weights = Array.isArray(detail.weightPerSet) ? detail.weightPerSet : [];
     out.push({
       maxWeight: detail.maxWeight || 0,
-      repsPerSet: Array.isArray(detail.repsPerSet) ? detail.repsPerSet.filter(r => r > 0) : [],
-      // Distance work (runs, ergs, sleds): metres and seconds per set.
-      metersPerSet: Array.isArray(detail.metersPerSet) ? detail.metersPerSet.filter(m => m > 0) : [],
+      repsPerSet: reps.filter(r => r > 0),
+      // A set left out of the reps (or metres) takes its weight with it.
+      weightPerSet: weights.filter((_, i) => reps[i] > 0 || meters[i] > 0),
+      metersPerSet: meters.filter(m => m > 0),
       timePerSet: Array.isArray(detail.timePerSet) ? detail.timePerSet : [],
       setsCompleted: detail.setsCompleted || 0,
       setsPrescribed: detail.setsPrescribed || 0,
@@ -148,11 +148,11 @@ export function getRecentPerformances(state, exId, limit = 3) {
 /**
  * Epley estimate for one logged session.
  *
- * The log stores `maxWeight` and a flat `repsPerSet`, without pairing a weight
- * to each set — so this assumes the straight-set loading the app's programs
- * actually prescribe (same weight every set). Under a pyramid that assumption
- * would pair the top weight with a lighter set's reps and read high, which is
- * why the result is only ever labelled an estimate.
+ * Pairs `maxWeight` with the most reps of any set — so this assumes the
+ * straight-set loading the app's programs actually prescribe (same weight every
+ * set). Under a pyramid, or with a heavier extra set, that pairs the top weight
+ * with a lighter set's reps and reads high, which is why the result is only ever
+ * labelled an estimate.
  */
 export function sessionEstimated1RM(perf) {
   if (!perf) return null;

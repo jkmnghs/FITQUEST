@@ -12,6 +12,7 @@ import { lookupExName, buildPrescription, isDistanceExercise, EX_CATALOG_MAP } f
 import { todayDayKey, exercisesForDay, sortedTrainingDays } from '../utils/session';
 import { closeElapsedWeek, repairWeekAnchor, completeWeekIfDone, weekCompleteMessage, sessionsNeededIn, unfilePlan } from '../utils/week';
 import { applySessionsPerWeek, withSessionCount, sessionInProgress } from '../utils/sessionsPerWeek';
+import { workingWeight } from '../utils/progression';
 import { mergeCloudAndLocal, sameProgress } from '../utils/stateMerge';
 
 /**
@@ -728,6 +729,7 @@ export function useGameState(user) {
       let maxWeightUsed = 0;
       let totalRPE = 0, rpeCount = 0;
       const repsPerSet = [];
+      const weightPerSet = [];
       // Distance work (runs, ergs, sleds, carries) logs metres + time. It adds
       // no lifting volume — 60 kg × 25 m is not 1,500 kg lifted.
       const dist = isDistanceExercise(exId);
@@ -738,6 +740,7 @@ export function useGameState(user) {
         if (s.done) {
           setsCompleted++;
           repsPerSet.push(Number(s.reps) || 0);
+          weightPerSet.push(Number(s.weightKg) || 0);
           if (dist) {
             metersPerSet.push(Number(s.meters) || 0);
             timePerSet.push(Number(s.time) || 0);
@@ -758,7 +761,10 @@ export function useGameState(user) {
       // Any day is a training day while the week still has sessions to do.
       const matchesPrescribedDay = (prev.weekProgress?.[prev.currentWeek]?.count || 0) < (prev.sessionsPerWeek || 3);
       const previousWeight = prev.liftWeights?.[exId] || 0;
-      const overloadAchieved = maxWeightUsed > previousWeight && previousWeight > 0;
+      // The working weight, not the heaviest set: one heavy extra set is a PR try,
+      // not more load.
+      const working = workingWeight(sets);
+      const overloadAchieved = !isDeload && working > previousWeight && previousWeight > 0;
 
       const weeklyState = {
         completedSessions: prev.weekProgress?.[prev.currentWeek]?.count || 0,
@@ -838,15 +844,15 @@ export function useGameState(user) {
       pendingPR = newPR;
 
       const liftWeights = { ...prev.liftWeights };
-      if (!isDeload && maxWeightUsed > 0) {
-        liftWeights[exId] = maxWeightUsed;
+      if (!isDeload && working > 0) {
+        liftWeights[exId] = working;
       }
 
       const todayExDone = [...new Set([...(prev.todayExDone || []), exId])];
       const todayExDetails = {
         ...prev.todayExDetails,
         [exId]: {
-          setsCompleted, setsPrescribed: baseSets, extraSets, volume: vol, maxRPE, maxWeight: maxWeightUsed, repsPerSet,
+          setsCompleted, setsPrescribed: baseSets, extraSets, volume: vol, maxRPE, maxWeight: maxWeightUsed, repsPerSet, weightPerSet,
           ...(dist ? { metersPerSet, timePerSet } : {}),
         }
       };

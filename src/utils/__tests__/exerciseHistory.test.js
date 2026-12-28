@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  getLastPerformance, estimate1RM, best1RM, platesPerSide,
+  getLastPerformance, formatLoggedSets, estimate1RM, best1RM, platesPerSide,
   getRecentPerformances, sessionEstimated1RM, getStrengthTrend,
   sessionsInLastDays, lastSessionDate,
 } from '../exerciseHistory';
@@ -58,11 +58,49 @@ describe('getLastPerformance', () => {
     expect(getLastPerformance(state, 'bench').repsPerSet).toEqual([10, 8]);
   });
 
+  it('keeps every weight next to its own reps when a set is dropped', () => {
+    const state = {
+      log: [sessionEntry({ week: 1, details: { bench: { setsCompleted: 3, maxWeight: 60, repsPerSet: [8, 0, 5], weightPerSet: [55, 50, 60] } } })],
+    };
+    expect(getLastPerformance(state, 'bench')).toMatchObject({ repsPerSet: [8, 5], weightPerSet: [55, 60] });
+  });
+
+  it('keeps the weights of distance sets, which have no reps', () => {
+    const state = {
+      log: [sessionEntry({ week: 4, details: { sledpush: { setsCompleted: 3, maxWeight: 0, repsPerSet: [0, 0, 0], weightPerSet: [80, 80, 90], metersPerSet: [25, 0, 25] } } })],
+    };
+    expect(getLastPerformance(state, 'sledpush')).toMatchObject({ metersPerSet: [25, 25], weightPerSet: [80, 90] });
+  });
+
   it('returns null for an exercise that has never been logged', () => {
     const state = {
       log: [sessionEntry({ week: 1, details: { squat: { setsCompleted: 3, maxWeight: 60, repsPerSet: [8] } } })],
     };
     expect(getLastPerformance(state, 'deadlift')).toBeNull();
+  });
+});
+
+describe('formatLoggedSets', () => {
+  const lastTime = (details) => getLastPerformance({ log: [sessionEntry({ week: 1, details: { bench: { setsCompleted: details.repsPerSet.length, ...details } } })] }, 'bench');
+
+  it('puts the reps behind the weight they were done with', () => {
+    expect(formatLoggedSets(lastTime({ maxWeight: 60, repsPerSet: [8, 7, 6, 5], weightPerSet: [55, 55, 55, 60] }), 'kg'))
+      .toBe('55kg × 8, 7, 6 · 60kg × 5');
+    expect(formatLoggedSets(lastTime({ maxWeight: 60, repsPerSet: [10, 8, 10], weightPerSet: [50, 60, 50] }), 'kg'))
+      .toBe('50kg × 10 · 60kg × 8 · 50kg × 10');
+  });
+
+  it('shows the real weight of a deload week, where maxWeight stays 0', () => {
+    expect(formatLoggedSets(lastTime({ maxWeight: 0, repsPerSet: [10, 10], weightPerSet: [44, 44] }), 'kg')).toBe('44kg × 10, 10');
+  });
+
+  it('falls back to the heaviest weight for sessions logged before this', () => {
+    expect(formatLoggedSets(lastTime({ maxWeight: 60, repsPerSet: [8, 7, 6] }), 'kg')).toBe('60kg × 8, 7, 6');
+  });
+
+  it('shows no weight for bodyweight sets, and converts to lbs', () => {
+    expect(formatLoggedSets(lastTime({ maxWeight: 5, repsPerSet: [12, 10, 8], weightPerSet: [0, 0, 5] }), 'kg')).toBe('12, 10 · 5kg × 8');
+    expect(formatLoggedSets(lastTime({ maxWeight: 60, repsPerSet: [8, 5], weightPerSet: [55, 60] }), 'lbs')).toBe('121.3lbs × 8 · 132.3lbs × 5');
   });
 });
 

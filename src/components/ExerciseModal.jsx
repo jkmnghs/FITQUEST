@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { X, Lightbulb, Check, History, Trophy, Calculator, TrendingUp } from 'lucide-react';
 import { FORM_TIPS } from '../data/gameData';
 import { getSetsForWeek, getWeightForExercise, convertWeight, kgFromDisplay, isDeloadWeek, DEFAULT_SETS } from '../utils/gameLogic';
-import { getLastPerformance, best1RM, platesPerSide } from '../utils/exerciseHistory';
+import { getLastPerformance, formatLoggedSets, best1RM, platesPerSide } from '../utils/exerciseHistory';
 import { EX_CATALOG_MAP, isDistanceExercise, isLoadedDistance, formatDistance, formatDuration, parseDuration } from '../data/exerciseCatalog';
 import { canToggleSet, editSet } from '../utils/setLogging';
 import { haptic } from '../utils/haptics';
@@ -35,12 +35,13 @@ function ReferenceStrip({ last, pr, unit, sessionBest1RM }) {
 
   if (last?.metersPerSet?.length) {
     const t = last.timePerSet?.filter(x => x > 0) || [];
+    const load = Math.max(last.maxWeight, ...last.weightPerSet);
     items.push({
       key: 'last',
       Icon: History,
       color: 'var(--color-text-secondary)',
       label: 'Last time',
-      value: `${last.maxWeight > 0 ? `${convertWeight(last.maxWeight, unit)}${unit} · ` : ''}${last.metersPerSet.map(formatDistance).join(', ')}${t.length ? ` in ${t.map(formatDuration).join(', ')}` : ''}`,
+      value: `${load > 0 ? `${convertWeight(load, unit)}${unit} · ` : ''}${last.metersPerSet.map(formatDistance).join(', ')}${t.length ? ` in ${t.map(formatDuration).join(', ')}` : ''}`,
       sub: last.dateStr ? String(last.dateStr).split(',')[0] : null,
     });
   } else if (last?.repsPerSet?.length) {
@@ -49,7 +50,7 @@ function ReferenceStrip({ last, pr, unit, sessionBest1RM }) {
       Icon: History,
       color: 'var(--color-text-secondary)',
       label: 'Last time',
-      value: `${last.maxWeight > 0 ? `${convertWeight(last.maxWeight, unit)}${unit} × ` : ''}${last.repsPerSet.join(', ')}`,
+      value: formatLoggedSets(last, unit),
       sub: last.dateStr ? String(last.dateStr).split(',')[0] : null,
     });
   }

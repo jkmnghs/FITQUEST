@@ -12,7 +12,7 @@ import { getProgramExercisesForDay } from './OtherTabs';
 import { getPickerCategories, isDistanceExercise, formatDistance, formatDuration } from '../data/exerciseCatalog';
 import { useConfirm } from './ui/ConfirmDialog';
 import { haptic } from '../utils/haptics';
-import { getLastPerformance } from '../utils/exerciseHistory';
+import { getLastPerformance, formatLoggedSets } from '../utils/exerciseHistory';
 import { resolveWeekDays, defaultViewingWeek } from '../utils/week';
 import { slotNumber } from '../utils/session';
 
@@ -780,8 +780,7 @@ export default function WorkoutTab({ state, exercises, currentDayName, isRestDay
                     <span>
                       Last:{' '}
                       <span style={{ color: 'var(--color-text-secondary)', fontWeight: 600 }}>
-                        {last.maxWeight > 0 ? `${convertWeight(last.maxWeight, unit)}${unit} × ` : ''}
-                        {last.repsPerSet.join(', ')}
+                        {formatLoggedSets(last, unit)}
                       </span>
                     </span>
                   )}
