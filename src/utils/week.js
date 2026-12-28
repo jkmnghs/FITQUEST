@@ -1,7 +1,70 @@
-import { midnightOf } from './gameLogic';
-import { DAY_ORDER, trainedSlots as trainedDays, chosenSessionKey } from './session';
+import { midnightOf, nextMonday, isDeloadWeek } from './gameLogic';
+import { DAY_ORDER, trainedSlots as trainedDays, chosenSessionKey, sortedTrainingDays as currentSlots } from './session';
 
 const DAY_MS = 864e5;
+
+/**
+ * The plan (sessions per week and their slots) a past week was trained under,
+ * or null if that is still today's.
+ */
+function pastPlan(state, week) {
+  if (week >= state.currentWeek) return null;
+  return (state.planHistory || []).find(p => week <= p.throughWeek) || null;
+}
+
+/**
+ * planHistory with the plan so far filed for the weeks behind us.
+ *
+ * Called when the number of sessions per week changes, so that earlier weeks
+ * are never judged by the new one. Changing it again in the same week files
+ * nothing new: the plans tried out in between were never trained.
+ */
+export function filePastPlan(state) {
+  const lastWeek = state.currentWeek - 1;
+  if (!(lastWeek > 0)) return [];
+  const plan = pastPlan(state, lastWeek) || state;
+  return [
+    ...(state.planHistory || []).filter(p => p.throughWeek < lastWeek),
+    { throughWeek: lastWeek, sessionsPerWeek: plan.sessionsPerWeek || 3, trainingDays: currentSlots(plan) },
+  ];
+}
+
+/**
+ * planHistory with nothing filed for `week` or later.
+ *
+ * Resetting the session that finished a week takes that week up again. From
+ * then on today's number of sessions counts for it, not the one it was filed
+ * with.
+ */
+export function unfilePlan(state, week) {
+  const plans = (state.planHistory || []).map(p => ({ ...p, throughWeek: Math.min(p.throughWeek, week - 1) }));
+  return plans.filter((p, i) => p.throughWeek > (plans[i - 1]?.throughWeek ?? 0));
+}
+
+/** How many sessions complete the given week. */
+export function sessionsNeededIn(state, week) {
+  return (pastPlan(state, week) || state).sessionsPerWeek || 3;
+}
+
+/**
+ * The session slots a week is drawn with, in session order.
+ *
+ * A closed week keeps its own: the sessions it was trained in plus the ones
+ * it was closed without. A past week that is still open doesn't know which
+ * sessions are missing, so its plan fills those in.
+ */
+export function weekSlots(state, week, slotsToday = currentSlots(state)) {
+  const wp = state.weekProgress?.[week];
+  const plan = pastPlan(state, week);
+  const planned = plan ? currentSlots(plan) : slotsToday;
+  if (!wp || week >= state.currentWeek) return planned;
+
+  const trained = trainedDays(wp);
+  if (!trained && wp.count > 0) return planned; // old record: how many, not which ones
+  const own = new Set([...(trained || []), ...(wp.skippedDays || [])]);
+  if (!wp.completed || own.size === 0) planned.forEach(d => own.add(d));
+  return DAY_ORDER.filter(d => own.has(d));
+}
 
 /**
  * Resolves each session slot of the viewed week to done / skipped / current.
@@ -15,6 +78,7 @@ const DAY_MS = 864e5;
  * slot was actually trained, when known.
  */
 export function resolveWeekDays(state, viewingWeek, sortedTrainingDays, now = new Date()) {
+  const slots = weekSlots(state, viewingWeek, sortedTrainingDays);
   const wp = state.weekProgress?.[viewingWeek] || { count: 0, sessions: [] };
   const isCurrentWeek = viewingWeek === state.currentWeek;
   const resolvedDays = trainedDays(wp);
@@ -31,12 +95,12 @@ export function resolveWeekDays(state, viewingWeek, sortedTrainingDays, now = ne
   // slot still open this week. Mirrors resolveSession.
   const isOpen = (d, i) => !isDone(d, i) && !explicitlySkipped.has(d);
   const chosen = chosenSessionKey(state, now);
-  const chosenIdx = chosen ? sortedTrainingDays.indexOf(chosen) : -1;
+  const chosenIdx = chosen ? slots.indexOf(chosen) : -1;
   const currentDayId = (isCurrentWeek && !wp.completed && weekStarted)
-    ? (chosenIdx >= 0 && isOpen(chosen, chosenIdx) ? chosen : sortedTrainingDays.find(isOpen) ?? null)
+    ? (chosenIdx >= 0 && isOpen(chosen, chosenIdx) ? chosen : slots.find(isOpen) ?? null)
     : null;
 
-  return sortedTrainingDays.map((dayKey, i) => {
+  return slots.map((dayKey, i) => {
     const done = isDone(dayKey, i);
     const session = (wp.sessions || []).find(s => s?.dayKey === dayKey && s.date);
     return {
@@ -49,6 +113,48 @@ export function resolveWeekDays(state, viewingWeek, sortedTrainingDays, now = ne
       current: dayKey === currentDayId,
     };
   });
+}
+
+/**
+ * Close the current week and move on to the next, if its sessions are in.
+ *
+ * One rule for finishing a session and for changing the number of sessions
+ * per week, so a week that is done because the target went down ends the same
+ * way as one that is trained to the end. The new week begins on the coming
+ * Monday, never today: anchoring it to today made today's weekday look missed
+ * tomorrow.
+ *
+ * With `countSkips`, sessions marked as skipped help close the week, but only
+ * trained ones make it a perfect week. Returns the same object when the week
+ * isn't done yet.
+ */
+export function completeWeekIfDone(state, { countSkips = false, now = new Date() } = {}) {
+  const week = state.currentWeek;
+  const wp = state.weekProgress?.[week];
+  if (!wp || wp.completed) return state;
+
+  const needed = sessionsNeededIn(state, week);
+  const done = wp.count || 0;
+  const trained = trainedDays(wp) || [];
+  const skips = countSkips ? (wp.skippedDays || []).filter(d => !trained.includes(d)).length : 0;
+  if (done + skips < needed) return state;
+
+  const perfect = done >= needed;
+  return {
+    ...state,
+    weekProgress: { ...state.weekProgress, [week]: { ...wp, completed: true } },
+    currentWeek: week + 1,
+    currentWeekStartDate: nextMonday(now),
+    perfectWeeks: (state.perfectWeeks || 0) + (perfect ? 1 : 0),
+    deloadDone: perfect && isDeloadWeek(week) ? true : state.deloadDone,
+  };
+}
+
+/** Toast for a week that just closed. */
+export function weekCompleteMessage(week) {
+  return ((week - 1) % 12) + 1 === 12
+    ? `CYCLE COMPLETE! Week ${week + 1} begins — keep lifting!`
+    : `Week ${week} COMPLETE! → Week ${week + 1}`;
 }
 
 /** Offset of a day key from Monday: mon 0 … sun 6. */
@@ -101,11 +207,15 @@ export function closeElapsedWeek(state, sortedTrainingDays, now = new Date()) {
   const daysPastClose = Math.round((midnightOf(now) - close.getTime()) / DAY_MS);
   if (daysPastClose < 0) return state;
 
-  const trained = trainedDays(wp) || [];
-  const skippedDays = [...new Set([
-    ...(wp?.skippedDays || []),
-    ...sortedTrainingDays.filter(d => !trained.includes(d)),
-  ])];
+  // One skip per session still owed. A session trained before its slot was
+  // hidden (3 a week down to 2) counts as one of the week's sessions too.
+  const skipped = wp?.skippedDays || [];
+  const settled = new Set([...(trainedDays(wp) || []), ...skipped]);
+  const owed = Math.max(0, sortedTrainingDays.length - settled.size);
+  const skippedDays = [
+    ...new Set(skipped),
+    ...sortedTrainingDays.filter(d => !settled.has(d)).slice(0, owed),
+  ];
 
   const newStart = new Date(close);
   newStart.setDate(newStart.getDate() + Math.floor(daysPastClose / 7) * 7);

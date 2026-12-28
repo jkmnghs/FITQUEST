@@ -28,7 +28,7 @@ function SectionHeader({ icon: Icon, title }) {
 }
 
 export default function ProfileTab({
-  state, onUpdate, onReset, onResetToday, onBackfillWeek,
+  state, onUpdate, onChangeSessionsPerWeek, onReset, onResetToday, onBackfillWeek,
   notifStatus, onRequestNotif, onImport, userEmail, onSignOut, onShowCycleComplete,
   onSyncFromCloud, lastSyncedAt, syncing,
   onChangePassword, authError, onClearAuthError,
@@ -67,6 +67,7 @@ export default function ProfileTab({
           <SettingsTab
             state={state}
             onUpdate={onUpdate}
+            onChangeSessionsPerWeek={onChangeSessionsPerWeek}
             onReset={onReset}
             onResetToday={onResetToday}
             onBackfillWeek={onBackfillWeek}

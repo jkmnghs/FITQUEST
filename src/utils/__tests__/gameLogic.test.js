@@ -337,21 +337,15 @@ describe('applyXP', () => {
 // updateStreak
 // ---------------------------------------------------------------------------
 describe('updateStreak', () => {
-  let dateSpy;
+  // The streak is weekly, so "N days ago" can fall in last week when the suite
+  // runs on a Monday. Thursday 2026-09-24 keeps these gaps inside one week.
+  const september = day => new Date(2026, 8, day, 10).toDateString();
 
-  function setFakeDate(dateStr) {
-    const fakeDate = new Date(dateStr);
-    dateSpy = vi.spyOn(global, 'Date').mockImplementation((...args) => {
-      if (args.length === 0) return fakeDate;
-      return new (vi.importActual('global').Date)(...args);
-    });
-    // Ensure toDateString() works on the fake date
-    fakeDate.toDateString = () => fakeDate.toString().split(' ').slice(0, 4).join(' ');
-  }
-
-  afterEach(() => {
-    vi.restoreAllMocks();
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 8, 24, 10));
   });
+  afterEach(() => vi.useRealTimers());
 
   it('calling updateStreak twice on the same day does not change streak', () => {
     const state = { streak: 3, bestStreak: 3, lastDate: new Date().toDateString() };
@@ -366,33 +360,25 @@ describe('updateStreak', () => {
   });
 
   it('gap of 1 day increments streak', () => {
-    const yesterday = new Date();
-    yesterday.setDate(yesterday.getDate() - 1);
-    const state = { streak: 5, bestStreak: 5, lastDate: yesterday.toDateString() };
+    const state = { streak: 5, bestStreak: 5, lastDate: september(23) };
     const result = updateStreak(state);
     expect(result.streak).toBe(6);
   });
 
   it('gap of 2 days increments streak (within grace period)', () => {
-    const twoDaysAgo = new Date();
-    twoDaysAgo.setDate(twoDaysAgo.getDate() - 2);
-    const state = { streak: 4, bestStreak: 4, lastDate: twoDaysAgo.toDateString() };
+    const state = { streak: 4, bestStreak: 4, lastDate: september(22) };
     const result = updateStreak(state);
     expect(result.streak).toBe(5);
   });
 
   it('gap of 3 days increments streak (edge of grace period)', () => {
-    const threeDaysAgo = new Date();
-    threeDaysAgo.setDate(threeDaysAgo.getDate() - 3);
-    const state = { streak: 2, bestStreak: 2, lastDate: threeDaysAgo.toDateString() };
+    const state = { streak: 2, bestStreak: 2, lastDate: september(21) };
     const result = updateStreak(state);
     expect(result.streak).toBe(3);
   });
 
   it('bestStreak updates when new streak exceeds it', () => {
-    const yesterday = new Date();
-    yesterday.setDate(yesterday.getDate() - 1);
-    const state = { streak: 9, bestStreak: 9, lastDate: yesterday.toDateString() };
+    const state = { streak: 9, bestStreak: 9, lastDate: september(23) };
     const result = updateStreak(state);
     expect(result.bestStreak).toBe(10);
   });

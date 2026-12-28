@@ -14,7 +14,7 @@ import { useConfirm } from './ui/ConfirmDialog';
 import { haptic } from '../utils/haptics';
 import { getLastPerformance } from '../utils/exerciseHistory';
 import { resolveWeekDays, defaultViewingWeek } from '../utils/week';
-import { slotLabel } from '../utils/session';
+import { slotNumber } from '../utils/session';
 
 // Ceiling from calculateAdherenceXP: 10 (training day) + 8 (RPE) + 20 (overload).
 const MAX_EXERCISE_XP = 38;
@@ -231,8 +231,8 @@ function SessionHero({
             marginTop: 3, lineHeight: 1.4,
           }}>
             {isRestDay
-              ? <>All {state.sessionsPerWeek || weekDays.length} sessions in — recover. Next week's quest opens Monday.</>
-              : <>{totalExercises} exercise{totalExercises === 1 ? '' : 's'}{sessionDayKey ? ` · ${slotLabel(state, sessionDayKey)}` : ''}</>}
+              ? <>All {weekDays.length} sessions in — recover. Next week's quest opens Monday.</>
+              : <>{totalExercises} exercise{totalExercises === 1 ? '' : 's'}{slotNumber(state, sessionDayKey) ? ` · Session ${slotNumber(state, sessionDayKey)}` : ''}</>}
           </div>
           {sessionRunning && !isRestDay && (
             <div style={{
@@ -269,7 +269,7 @@ function SessionHero({
           else if (skipped)    { borderColor = 'rgba(255,23,68,0.6)';  bg = 'rgba(255,23,68,0.1)'; fg = 'var(--color-destructive)'; }
           else if (current)    { borderColor = 'var(--color-action)';  fg = 'var(--color-action)'; }
 
-          const name = slotLabel(state, dayKey);
+          const name = `Session ${label}`;
           const on = trainedOn ? ` on ${FULL_DAY[DAY_KEYS[new Date(trainedOn).getDay()]]}` : '';
           const label_ = done ? `${name} done${on} — tap to clear`
             : markedSkipped ? `${name} marked as skipped`
@@ -937,7 +937,7 @@ export default function WorkoutTab({ state, exercises, currentDayName, isRestDay
           // was current, silently crediting the wrong one.
           week={w}
           dayId={makeUpDay}
-          dayName={slotLabel(state, makeUpDay)}
+          dayName={`Session ${weekDays.find(d => d.dayKey === makeUpDay)?.label ?? ''}`}
           isCurrentWeek={isCurrentWeek}
           isDone={weekDays.find(d => d.dayKey === makeUpDay)?.done ?? false}
           isMarkedSkipped={weekDays.find(d => d.dayKey === makeUpDay)?.markedSkipped ?? false}

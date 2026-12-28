@@ -10,7 +10,8 @@ import { migrateState } from '../utils/stateMigrations';
 import { applySubstitutions, applyCompetencySubstitutions } from '../utils/exerciseSubstitutions';
 import { lookupExName, buildPrescription, isDistanceExercise, EX_CATALOG_MAP } from '../data/exerciseCatalog';
 import { todayDayKey, exercisesForDay, sortedTrainingDays } from '../utils/session';
-import { closeElapsedWeek, repairWeekAnchor } from '../utils/week';
+import { closeElapsedWeek, repairWeekAnchor, completeWeekIfDone, weekCompleteMessage, sessionsNeededIn, unfilePlan } from '../utils/week';
+import { applySessionsPerWeek, withSessionCount, sessionInProgress } from '../utils/sessionsPerWeek';
 import { mergeCloudAndLocal, sameProgress } from '../utils/stateMerge';
 
 /**
@@ -585,21 +586,38 @@ export function useGameState(user) {
       for (const ex of program.exercises) {
         mergedHistory[ex.id] = prev.liftHistory?.[ex.id] || [];
       }
-      return {
+      return withSessionCount({
         ...prev,
         programId: program.id,
         activeExercises: buildPersonalizedExercises(program.exercises, prev.assessment),
         activeTemplates: program.templates
           ? program.templates.map(t => ({ ...t, exercises: buildPersonalizedExercises(t.exercises, prev.assessment) }))
           : null,
-        sessionsPerWeek: program.sessionsPerWeek,
         liftWeights: mergedWeights,
         liftHistory: mergedHistory,
         assessment: { ...prev.assessment, programId: program.id },
         dayTemplates: null, // clear stale AI templates so new program's split is shown correctly
-      };
+      }, program.sessionsPerWeek);
     });
     showToast(`Program changed to ${program.name}`);
+  }, [setStateWithSync, showToast]);
+
+  // ── changeSessionsPerWeek ────────────────────────────────────────────────
+  // The weekly target and its session slots change together, from the current
+  // week on. The rules live in utils/sessionsPerWeek.
+  const changeSessionsPerWeek = useCallback((n) => {
+    let blocked = false;
+    let closedWeek = null;
+    setStateWithSync(prev => {
+      const next = applySessionsPerWeek(prev, n);
+      blocked = sessionInProgress(prev);
+      closedWeek = next.currentWeek !== prev.currentWeek ? prev.currentWeek : null;
+      return next;
+    });
+    setTimeout(() => {
+      if (blocked) showToast("Finish today's session first");
+      else showToast(closedWeek ? weekCompleteMessage(closedWeek) : `Now ${n} sessions a week`);
+    }, 50);
   }, [setStateWithSync, showToast]);
 
   // ── swapExercise ──────────────────────────────────────────────────────────
@@ -917,20 +935,13 @@ export function useGameState(user) {
       }];
 
       const sessionsNeeded = prev.sessionsPerWeek || 3;
-      let nextWeek = w;
-      if (wp.count >= sessionsNeeded && !wp.completed) {
-        wp.completed = true;
-        if (isDeload) setTimeout(() => showToast('Deload complete! Great recovery week.'), 500);
-        nextWeek = w + 1;
-        const cycleWeek = ((w - 1) % 12) + 1;
-        if (cycleWeek === 12) {
-          setTimeout(() => showToast('CYCLE COMPLETE! Week ' + (w + 1) + ' begins — keep lifting!'), 1000);
-        } else {
-          setTimeout(() => showToast(`Week ${w} COMPLETE! → Week ${w + 1}`), 1000);
-        }
-        pendingAdvance = nextWeek;
-      }
       weekProgress[w] = wp;
+      const weekState = completeWeekIfDone({ ...prev, weekProgress });
+      if (weekState.currentWeek !== w) {
+        if (isDeload) setTimeout(() => showToast('Deload complete! Great recovery week.'), 500);
+        setTimeout(() => showToast(weekCompleteMessage(w)), 1000);
+        pendingAdvance = weekState.currentWeek;
+      }
 
       const logEntry = {
         name: `Session ${wp.count}/${sessionsNeeded} • ${doneCount}/${totalEx} exercises (${completionPct}%)`,
@@ -971,13 +982,11 @@ export function useGameState(user) {
         totalMinutes: prev.totalMinutes + (prev.sessionStartTime
           ? Math.max(5, Math.min(300, Math.round((Date.now() - prev.sessionStartTime) / 60000)))
           : 50),
-        perfectWeeks: (wp.count >= sessionsNeeded && !prev.weekProgress[w]?.completed) ? (prev.perfectWeeks || 0) + 1 : prev.perfectWeeks,
-        deloadDone: isDeload && wp.count >= sessionsNeeded ? true : prev.deloadDone,
-        weekProgress,
-        currentWeek: nextWeek,
-        // The new week begins on the coming Monday, never today: anchoring it
-        // to today made today's weekday look missed tomorrow.
-        currentWeekStartDate: nextWeek !== w ? nextMonday() : (prev.currentWeekStartDate || today()),
+        perfectWeeks: weekState.perfectWeeks,
+        deloadDone: weekState.deloadDone,
+        weekProgress: weekState.weekProgress,
+        currentWeek: weekState.currentWeek,
+        currentWeekStartDate: weekState.currentWeekStartDate || today(),
         sessionStartTime: null,
         dailySessionCount: (prev.dailySessionCount || 0) + 1,
         dailyXPEarned: (prev.dailyXPEarned || 0) + pendingXP,
@@ -1171,6 +1180,8 @@ export function useGameState(user) {
         todaySessionFinished: false, sessionStartTime: null,
         currentDayIndex, activeExercises,
         weekProgress, currentWeek, currentWeekStartDate, backfillLock,
+        // The week was just judged by today's number of sessions, so it keeps that one.
+        planHistory: rolledBack ? unfilePlan(prev, rolledBack.week) : prev.planHistory,
         totalSessions: Math.max(0, (prev.totalSessions || 0) - (rolledBack ? 1 : 0)),
         perfectWeeks: Math.max(0, (prev.perfectWeeks || 0)
           - (rolledBack?.wasCompleted && !weekProgress[rolledBack.week].completed ? 1 : 0)),
@@ -1289,7 +1300,7 @@ export function useGameState(user) {
         ? [...new Set([...(wp.skippedDays || []), dayKey])]
         : (wp.skippedDays || []).filter(d => d !== dayKey);
 
-      const sessionsNeeded = prev.sessionsPerWeek || 3;
+      const sessionsNeeded = sessionsNeededIn(prev, week);
       const completed = (wp.count || 0) + skippedDays.length >= sessionsNeeded;
       const weekProgress = { ...prev.weekProgress, [week]: { ...wp, skippedDays, completed } };
 
@@ -1353,7 +1364,7 @@ export function useGameState(user) {
       }
 
       const count = Math.max(0, (wp.count || 0) - 1);
-      const sessionsNeeded = prev.sessionsPerWeek || 3;
+      const sessionsNeeded = sessionsNeededIn(prev, week);
       const skippedDays = (wp.skippedDays || []).filter(d => d !== dayKey);
       const completed = count + skippedDays.length >= sessionsNeeded;
 
@@ -1412,7 +1423,7 @@ export function useGameState(user) {
       const prevWp = prev.weekProgress?.[week] || { count: 0, dates: [], completed: false, sessions: [], completedDays: [] };
       const prevCompleted = prevWp.completed || false;
       const newCount = (prevWp.count || 0) + 1;
-      const sessionsNeeded = prev.sessionsPerWeek || 3;
+      const sessionsNeeded = sessionsNeededIn(prev, week);
       const completed = newCount >= sessionsNeeded;
 
       const newWp = {
@@ -1597,7 +1608,7 @@ export function useGameState(user) {
     incrementQuestMessages,
     logMeal, deleteMeal,
     logRecovery, updateDailyHabits,
-    importData, completeAssessment, changeProgram,
+    importData, completeAssessment, changeProgram, changeSessionsPerWeek,
     swapExercise, deleteExercise,
     syncFromCloud, lastSyncedAt: Math.max(lastSyncedAt || 0, lastSavedAt || 0) || null, syncing,
   };

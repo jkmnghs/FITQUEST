@@ -1,5 +1,8 @@
 import { describe, it, expect } from 'vitest';
-import { closeElapsedWeek, resolveWeekDays, repairWeekAnchor, defaultViewingWeek } from '../week';
+import {
+  closeElapsedWeek, resolveWeekDays, repairWeekAnchor, defaultViewingWeek,
+  completeWeekIfDone, weekCompleteMessage, weekSlots, sessionsNeededIn, filePastPlan, unfilePlan,
+} from '../week';
 
 const DAYS = ['mon', 'wed', 'fri'];
 // Monday 2026-09-21 .. Sunday 2026-09-27; next Monday 2026-09-28.
@@ -74,6 +77,14 @@ describe('closeElapsedWeek', () => {
     expect(next.weekProgress[3]).toMatchObject({ completed: true, count: 0, skippedDays: DAYS });
   });
 
+  it('marks one session per session still owed after going from 3 to 2 a week', () => {
+    // Only the now hidden Session 3 was trained: 1 of 2, so one is missing, not two.
+    const s = stuckWeek();
+    s.weekProgress[3] = { count: 1, completed: false, completedDays: ['fri'], sessions: [{ dayKey: 'fri', date: 'x' }] };
+    const next = closeElapsedWeek({ ...s, sessionsPerWeek: 2 }, ['mon', 'wed'], at(2026, 9, 28));
+    expect(next.weekProgress[3].skippedDays).toEqual(['mon']);
+  });
+
   it('ignores completed weeks and missing start dates', () => {
     const done = stuckWeek();
     done.weekProgress[3].completed = true;
@@ -119,6 +130,115 @@ describe('resolveWeekDays', () => {
     const s = { ...week([]), currentWeek: 4 };
     const days = resolveWeekDays(s, 3, DAYS, at(2026, 9, 30));
     expect(days.every(d => d.skipped)).toBe(true);
+  });
+
+  it('draws a closed week from its own sessions, not from today\'s slots', () => {
+    const s = {
+      ...week([{ dayKey: 'mon', date: 'x' }, { dayKey: 'fri', date: 'x' }], { completed: true, skippedDays: ['wed'] }),
+      currentWeek: 4,
+    };
+    for (const today of [['mon', 'wed'], ['mon', 'tue', 'thu', 'fri']]) {
+      const days = resolveWeekDays(s, 3, today, at(2026, 9, 30));
+      expect(days.map(d => [d.label, d.dayKey, d.done])).toEqual([['1', 'mon', true], ['2', 'wed', false], ['3', 'fri', true]]);
+    }
+  });
+
+  it('draws a week that was closed without any session from its skips', () => {
+    const s = { currentWeek: 4, weekProgress: { 3: { count: 0, sessions: [], completed: true, autoClosed: true, skippedDays: DAYS } } };
+    expect(resolveWeekDays(s, 3, ['mon', 'wed'], at(2026, 9, 30)).map(d => d.skipped)).toEqual([true, true, true]);
+  });
+
+  it('draws a week that only stored a count from the plan of that time', () => {
+    const s = {
+      currentWeek: 4, trainingDays: ['mon', 'wed'], sessionsPerWeek: 2,
+      weekProgress: { 2: { count: 3, completed: true } },
+      planHistory: [{ throughWeek: 3, sessionsPerWeek: 3, trainingDays: DAYS }],
+    };
+    expect(resolveWeekDays(s, 2, ['mon', 'wed'], at(2026, 9, 30)).map(d => d.done)).toEqual([true, true, true]);
+  });
+});
+
+describe('planHistory', () => {
+  const s = {
+    currentWeek: 20, sessionsPerWeek: 4, trainingDays: ['mon', 'tue', 'thu', 'fri'],
+    planHistory: [
+      { throughWeek: 9, sessionsPerWeek: 3, trainingDays: DAYS },
+      { throughWeek: 14, sessionsPerWeek: 2, trainingDays: ['mon', 'wed'] },
+    ],
+  };
+
+  it('gives every week the number it was trained under', () => {
+    expect([1, 9, 10, 14, 15, 20].map(w => sessionsNeededIn(s, w))).toEqual([3, 3, 2, 2, 4, 4]);
+    expect(weekSlots(s, 9)).toEqual(DAYS);
+    expect(weekSlots(s, 10)).toEqual(['mon', 'wed']);
+    expect(weekSlots(s, 20)).toEqual(['mon', 'tue', 'thu', 'fri']);
+  });
+
+  it('files the plan so far for the weeks behind us, once per week', () => {
+    const week15 = { ...s, currentWeek: 15 };
+    expect(filePastPlan(week15)).toEqual(s.planHistory); // changed again within week 15
+    expect(filePastPlan(s).at(-1)).toEqual({ throughWeek: 19, sessionsPerWeek: 4, trainingDays: ['mon', 'tue', 'thu', 'fri'] });
+    expect(filePastPlan({ currentWeek: 1, sessionsPerWeek: 3 })).toEqual([]);
+  });
+
+  it('drops weeks that were moved back to in Settings', () => {
+    expect(filePastPlan({ ...s, currentWeek: 6 })).toEqual([{ throughWeek: 5, sessionsPerWeek: 3, trainingDays: DAYS }]);
+  });
+
+  it('lets go of a week that is taken up again', () => {
+    const [three, two] = s.planHistory;
+    expect(unfilePlan(s, 14)).toEqual([three, { ...two, throughWeek: 13 }]);
+    expect(unfilePlan(s, 10)).toEqual([three]); // the plan in between covers no week any more
+    expect(unfilePlan({ planHistory: [{ ...two, throughWeek: 1 }] }, 1)).toEqual([]);
+  });
+
+  it('stays as it is when the session belongs to a later week', () => {
+    expect(unfilePlan(s, 20)).toEqual(s.planHistory);
+    expect(unfilePlan({ currentWeek: 5 }, 5)).toEqual([]);
+  });
+
+  it('is not needed as long as the number never changed', () => {
+    expect(sessionsNeededIn({ currentWeek: 5, sessionsPerWeek: 4 }, 2)).toBe(4);
+    expect(sessionsNeededIn({ currentWeek: 5 }, 2)).toBe(3);
+  });
+});
+
+describe('completeWeekIfDone', () => {
+  const wednesday = at(2026, 9, 23);
+  const state = (count, extra = {}, week = 3) => ({
+    currentWeek: week, sessionsPerWeek: 2, currentWeekStartDate: at(2026, 9, 21).toDateString(),
+    perfectWeeks: 1, deloadDone: false,
+    weekProgress: { [week]: { count, completed: false, completedDays: DAYS.slice(0, count), sessions: [], ...extra } },
+  });
+
+  it('closes the week, credits it and starts the next one on Monday', () => {
+    expect(completeWeekIfDone(state(2), { now: wednesday })).toMatchObject({
+      currentWeek: 4, currentWeekStartDate: at(2026, 9, 28).toDateString(), perfectWeeks: 2, deloadDone: false,
+      weekProgress: { 3: { count: 2, completed: true } },
+    });
+  });
+
+  it('leaves a week alone that isn\'t done, is closed already or has no record', () => {
+    for (const s of [state(1), state(2, { completed: true }), { currentWeek: 3, weekProgress: {} }]) {
+      expect(completeWeekIfDone(s, { now: wednesday })).toBe(s);
+    }
+  });
+
+  it('counts skips only when asked to, once each, and never as a perfect week', () => {
+    const s = state(1, { skippedDays: ['wed'] });
+    expect(completeWeekIfDone(s, { now: wednesday })).toBe(s);
+    expect(completeWeekIfDone(s, { countSkips: true, now: wednesday })).toMatchObject({ currentWeek: 4, perfectWeeks: 1 });
+    const trainedAfterAll = state(1, { skippedDays: ['mon'] });
+    expect(completeWeekIfDone(trainedAfterAll, { countSkips: true, now: wednesday })).toBe(trainedAfterAll);
+  });
+
+  it('records a finished deload week', () => {
+    expect(completeWeekIfDone(state(2, {}, 4), { now: wednesday }).deloadDone).toBe(true);
+  });
+
+  it('has a message for a normal week and for the end of a cycle', () => {
+    expect(weekCompleteMessage(5)).toBe('Week 5 COMPLETE! → Week 6');
+    expect(weekCompleteMessage(24)).toBe('CYCLE COMPLETE! Week 25 begins — keep lifting!');
   });
 });
 

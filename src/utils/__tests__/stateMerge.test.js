@@ -63,4 +63,12 @@ describe('sameProgress', () => {
   it('notices a session logged on another device', () => {
     expect(sameProgress(base, { ...base, totalSessions: 41, log: [{}, {}, {}] })).toBe(false);
   });
+
+  it('notices a new number of sessions per week, and the merge takes it over', () => {
+    const open = { ...base, sessionsPerWeek: 3, trainingDays: ['mon', 'wed', 'fri'] };
+    const changed = { ...base, sessionsPerWeek: 2, trainingDays: ['mon', 'wed'] };
+    expect(sameProgress(open, changed)).toBe(false);
+    expect(sameProgress(base, open)).toBe(true); // no number saved means 3
+    expect(mergeCloudAndLocal(open, changed)).toMatchObject({ sessionsPerWeek: 2, trainingDays: ['mon', 'wed'] });
+  });
 });

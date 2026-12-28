@@ -2,6 +2,8 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { ACHIEVEMENTS } from '../data/gameData';
 import { authFetch } from '../lib/authFetch';
 import { exercisesForDay, DAY_ORDER } from '../utils/session';
+import { sessionsNeededIn } from '../utils/week';
+import { SESSIONS_PER_WEEK_OPTIONS, sessionInProgress, describeSessionsPerWeek } from '../utils/sessionsPerWeek';
 import { useConfirm } from './ui/ConfirmDialog';
 import { BackupCard, ExportNudge } from './BackupCard';
 import { Lock, Trophy, RefreshCw, CloudDownload } from 'lucide-react';
@@ -149,6 +151,7 @@ export function SummaryTab({ state }) {
   const [viewWeek, setViewWeek] = useState(state.currentWeek);
   const w = viewWeek;
   const wp = state.weekProgress?.[w] || { count: 0, sessions: [], completed: false };
+  const sessionsNeeded = sessionsNeededIn(state, w);
   const sessions = wp.sessions || [];
   const avgCompletion = sessions.length > 0
     ? Math.round(sessions.reduce((s, sess) => s + (sess.completion || 0), 0) / sessions.length)
@@ -191,7 +194,7 @@ export function SummaryTab({ state }) {
         </div>
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 14 }}>
           {[
-            { val: `${wp.count}/${state.sessionsPerWeek || 3}`, lbl: 'Sessions', color: 'var(--cyan)' },
+            { val: `${wp.count}/${sessionsNeeded}`, lbl: 'Sessions', color: 'var(--cyan)' },
             { val: `${avgCompletion}%`, lbl: 'Avg Completion', color: 'var(--purple)' },
             { val: weekXP, lbl: 'XP Earned', color: 'var(--fire2)' },
             { val: weightChange, lbl: 'Weight Change', color: 'var(--green)' }
@@ -208,10 +211,10 @@ export function SummaryTab({ state }) {
 
         {/* Highlights */}
         <ul style={{ listStyle: 'none', fontSize: 12, color: 'var(--text2)', lineHeight: 1.8 }}>
-          {wp.count >= (state.sessionsPerWeek || 3) && (
+          {wp.count >= sessionsNeeded && (
             <li style={{ color: 'var(--green)', paddingLeft: 16, position: 'relative' }}>
               <span style={{ position: 'absolute', left: 0 }}>→</span>
-              All {state.sessionsPerWeek || 3} sessions completed!
+              All {sessionsNeeded} sessions completed!
             </li>
           )}
           {increases.length > 0 && (
@@ -269,8 +272,19 @@ export function SummaryTab({ state }) {
 export const getProgramExercisesForDay = exercisesForDay;
 
 // ─── SETTINGS TAB ───
-export function SettingsTab({ state, onUpdate, onReset, onResetToday, onBackfillWeek, notifStatus, onRequestNotif, onImport, userEmail, onSignOut, onShowCycleComplete, onSyncFromCloud, lastSyncedAt, syncing, onChangePassword, authError, onClearAuthError, userId, onRestoreSnapshot, onToast }) {
+export function SettingsTab({ state, onUpdate, onChangeSessionsPerWeek, onReset, onResetToday, onBackfillWeek, notifStatus, onRequestNotif, onImport, userEmail, onSignOut, onShowCycleComplete, onSyncFromCloud, lastSyncedAt, syncing, onChangePassword, authError, onClearAuthError, userId, onRestoreSnapshot, onToast }) {
   const { confirm, confirmDialog } = useConfirm();
+
+  const sessionsPerWeek = state.sessionsPerWeek || 3;
+  const midSession = sessionInProgress(state);
+  async function handleSessionsPerWeek(n) {
+    const ok = await confirm({
+      title: `Change to ${n} sessions a week?`,
+      message: describeSessionsPerWeek(state, n),
+      confirmLabel: 'CHANGE',
+    });
+    if (ok) onChangeSessionsPerWeek?.(n);
+  }
 
   // Recording when a backup was actually taken is what lets the nudge know
   // whether to appear — without it we would have to nag unconditionally.
@@ -493,6 +507,21 @@ export function SettingsTab({ state, onUpdate, onReset, onResetToday, onBackfill
         </select>
       </SettingRow>
 
+      {/* Sessions per week */}
+      <SettingRow label="Sessions per Week" sub={midSession ? "Finish today's session first" : null}>
+        <select
+          value={sessionsPerWeek}
+          disabled={midSession}
+          onChange={e => handleSessionsPerWeek(Number(e.target.value))}
+          aria-label="Sessions per week"
+          style={{ ...inputStyle, opacity: midSession ? 0.5 : 1 }}
+        >
+          {[...new Set([...SESSIONS_PER_WEEK_OPTIONS, sessionsPerWeek])].sort((a, b) => a - b).map(n => (
+            <option key={n} value={n}>{n}</option>
+          ))}
+        </select>
+      </SettingRow>
+
       {/* Unit */}
       <SettingRow label="Unit">
         <select value={state.unit} onChange={e => onUpdate('unit', e.target.value)} style={inputStyle}>
@@ -556,7 +585,8 @@ export function SettingsTab({ state, onUpdate, onReset, onResetToday, onBackfill
 
         {backfillOpen && (() => {
           // Sessions aren't tied to weekdays — label each slot by its position.
-          const DAY_FULL = Object.fromEntries(_sortedTdays.map((d, i) => [d, `Session ${i + 1}`]));
+          // A recorded session whose slot is hidden now comes after today's.
+          const DAY_FULL = Object.fromEntries([...new Set([..._sortedTdays, ..._doneDays])].map((d, i) => [d, `Session ${i + 1}`]));
           const DAY_SHORT = Object.fromEntries(_sortedTdays.map((d, i) => [d, `S${i + 1}`]));
           const alreadyDone = backfillDay ? _doneDays.has(backfillDay) : false;
           const canApply = backfillDay && !alreadyDone && programExercises.length > 0;

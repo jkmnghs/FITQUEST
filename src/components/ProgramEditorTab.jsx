@@ -131,7 +131,9 @@ export default function ProgramEditorTab({ state, updateSetting }) {
   const DAY_FULL = useMemo(() => Object.fromEntries(trainingDays.map((d, i) => [d, `Session ${i + 1}`])), [trainingDays]);
   const DAY_SHORT = useMemo(() => Object.fromEntries(trainingDays.map((d, i) => [d, `S${i + 1}`])), [trainingDays]);
 
-  const [activeDay, setActiveDay] = useState(trainingDays[0] || 'mon');
+  const [selectedDay, setActiveDay] = useState(trainingDays[0] || 'mon');
+  // The selected session can be hidden from Settings, on this same page.
+  const activeDay = trainingDays.includes(selectedDay) ? selectedDay : (trainingDays[0] || 'mon');
 
   const buildDrafts = (templates, days) => {
     const existing = templates || {};
@@ -156,8 +158,10 @@ export default function ProgramEditorTab({ state, updateSetting }) {
     const key = `${templatesKey}|${daysKey}`;
     if (key === lastSyncedKey.current) return;
     lastSyncedKey.current = key;
-    if (dirty) return; // never discard edits the user is in the middle of
-    setDrafts(buildDrafts(state.dayTemplates, trainingDays));
+    // Never discard edits the user is in the middle of, but do load a session
+    // that was added: left out, it looks empty and SAVE could overwrite it.
+    const fresh = buildDrafts(state.dayTemplates, trainingDays);
+    setDrafts(prev => (dirty ? { ...fresh, ...prev } : fresh));
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [templatesKey, daysKey, dirty]);
 

@@ -76,6 +76,9 @@ export function sameProgress(a, b) {
     Number(s?.totalSessions) || 0, s?.currentWeek || 1, s?.lastDate || '',
     s?.log?.length || 0, s?.weeklyCheckins?.length || 0, s?.mealLogs?.length || 0,
     Object.keys(s?.weekProgress || {}).length, Number(s?.totalXp) || 0,
+    // The one setting in here: a device that missed it would write the old
+    // number back with its next save.
+    Number(s?.sessionsPerWeek) || 3,
   ].join('|');
   return sig(a) === sig(b);
 }

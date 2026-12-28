@@ -181,7 +181,7 @@ export default function App() {
     submitCheckin, updateSetting, setState,
     resetAll, resetToday, startSession, backfillWeek,
     addAIHistory, logMeal, deleteMeal, importData, markDaySkipped, clearDayProgress, chooseSession,
-    completeAssessment, changeProgram, swapExercise, deleteExercise,
+    completeAssessment, changeProgram, changeSessionsPerWeek, swapExercise, deleteExercise,
     syncFromCloud, lastSyncedAt, syncing, incrementQuestMessages,
   } = useGameState(user);
 
@@ -495,6 +495,7 @@ export default function App() {
                     <ProfileTab
                       state={state}
                       onUpdate={updateSetting}
+                      onChangeSessionsPerWeek={changeSessionsPerWeek}
                       onReset={resetAll}
                       onResetToday={resetToday}
                       onBackfillWeek={backfillWeek}
