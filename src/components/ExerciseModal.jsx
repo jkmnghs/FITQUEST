@@ -5,6 +5,7 @@ import { FORM_TIPS } from '../data/gameData';
 import { getSetsForWeek, getWeightForExercise, convertWeight, kgFromDisplay, isDeloadWeek, DEFAULT_SETS } from '../utils/gameLogic';
 import { getLastPerformance, best1RM, platesPerSide } from '../utils/exerciseHistory';
 import { EX_CATALOG_MAP, isDistanceExercise, isLoadedDistance, formatDistance, formatDuration, parseDuration } from '../data/exerciseCatalog';
+import { canToggleSet, editSet } from '../utils/setLogging';
 import { haptic } from '../utils/haptics';
 import RestTimer from './RestTimer';
 
@@ -212,6 +213,8 @@ export default function ExerciseModal({ state, exId, exercises, week, unit, lift
   const [tipIdx, setTipIdx] = useState(0);
   const [showConfirm, setShowConfirm] = useState(false);
   const [showPlates, setShowPlates] = useState(false);
+  const [refusedSet, setRefusedSet] = useState(null); // tapped to tick without any reps
+  const repsBoxes = useRef([]);
 
   // One stopwatch for the whole sheet, owned here rather than inside the set
   // grid, so its time can be written into the set on every exit: stopping it,
@@ -283,7 +286,7 @@ export default function ExerciseModal({ state, exId, exercises, week, unit, lift
   }
 
   function updateSet(i, field, value) {
-    setSets(prev => prev.map((s, idx) => idx === i ? { ...s, [field]: value } : s));
+    setSets(prev => prev.map((s, idx) => idx === i ? editSet(ex, s, field, value) : s));
   }
 
   function setWatch(w) {
@@ -310,6 +313,13 @@ export default function ExerciseModal({ state, exId, exercises, week, unit, lift
   const watchElapsed = watch ? Math.max(0, (watchNow - watch.start) / 1000) : 0;
 
   function toggleSetDone(i) {
+    if (!canToggleSet(ex, sets[i])) {
+      haptic('error');
+      setRefusedSet(i);
+      repsBoxes.current[i]?.focus();
+      return;
+    }
+    setRefusedSet(null);
     if (watchRef.current?.setIdx === i) stopWatch();
     setSets(prev => {
       haptic(prev[i].done ? 'light' : 'tap');
@@ -513,7 +523,8 @@ export default function ExerciseModal({ state, exId, exercises, week, unit, lift
                       watch={watch} elapsed={watchElapsed} onWatch={toggleWatch} />
                   ) : (
                     <WeightSets sets={sets} unit={unit} displayWt={displayWt} ex={ex}
-                      onToggle={toggleSetDone} onUpdate={updateSet} />
+                      onToggle={toggleSetDone} onUpdate={updateSet}
+                      refusedSet={refusedSet} repsBoxes={repsBoxes} />
                   )}
                   <button onClick={addExtraSet} style={{
                     width: '100%', padding: 8, marginTop: 6,
@@ -597,7 +608,7 @@ export default function ExerciseModal({ state, exId, exercises, week, unit, lift
   );
 }
 
-function WeightSets({ sets, unit, displayWt, ex, onToggle, onUpdate }) {
+function WeightSets({ sets, unit, displayWt, ex, onToggle, onUpdate, refusedSet, repsBoxes }) {
   return (
     <>
       <div style={{
@@ -609,8 +620,11 @@ function WeightSets({ sets, unit, displayWt, ex, onToggle, onUpdate }) {
           <span key={i} style={{ fontFamily: 'var(--font-display)', fontSize: 11, color: 'var(--text3)', textAlign: 'center', fontWeight: 600, letterSpacing: 0.5 }}>{h}</span>
         ))}
       </div>
-      {sets.map((s, i) => (
-        <div key={i} style={{
+      {sets.map((s, i) => {
+        const repsMissing = refusedSet === i && !canToggleSet(ex, s);
+        return (
+        <React.Fragment key={i}>
+        <div style={{
           display: 'grid', gridTemplateColumns: '20px 3fr 3fr 2fr 40px', gap: 6, marginBottom: 6, alignItems: 'center',
           padding: '4px 2px', margin: '0 -2px 6px',
           background: s.done ? 'rgba(0,230,118,0.07)' : 'transparent',
@@ -628,11 +642,13 @@ function WeightSets({ sets, unit, displayWt, ex, onToggle, onUpdate }) {
             style={inputStyle}
           />
           <input
+            ref={el => { repsBoxes.current[i] = el; }}
             type="number" inputMode="numeric"
+            aria-label={`Set ${i + 1} reps`} aria-invalid={repsMissing || undefined}
             value={s.reps}
             onChange={e => onUpdate(i, 'reps', e.target.value)}
             placeholder={String(ex.reps)}
-            style={inputStyle}
+            style={repsMissing ? { ...inputStyle, border: '1px solid var(--color-warning)' } : inputStyle}
           />
           <select value={s.rpe} onChange={e => onUpdate(i, 'rpe', e.target.value)} style={selectStyle}>
             <option value="">-</option>
@@ -648,7 +664,14 @@ function WeightSets({ sets, unit, displayWt, ex, onToggle, onUpdate }) {
             transition: 'all 0.2s'
           }}><Check size={18} strokeWidth={3} aria-hidden="true" /></button>
         </div>
-      ))}
+        {repsMissing && (
+          <div role="alert" style={{ fontSize: 12, fontWeight: 600, color: 'var(--color-warning)', textAlign: 'center', marginBottom: 8 }}>
+            Enter reps first
+          </div>
+        )}
+        </React.Fragment>
+        );
+      })}
     </>
   );
 }
